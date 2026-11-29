@@ -1,4 +1,13 @@
-import { currentActivity, type Activity } from "../services/activityService";
+import { useState } from "react";
+import {
+  currentActivity,
+  isForwardedActivity,
+  previousActivityLabel,
+  type Activity,
+} from "../services/activityService";
+import { downloadActivityAttachment } from "./attachments";
+import { errorMessage } from "./ErrorState";
+import { useToast } from "./Toast";
 import {
   displayChoice,
   displayDateTime,
@@ -7,6 +16,52 @@ import {
   truthy,
 } from "../presentation/format";
 import { tables } from "../config/schema";
+
+/**
+ * Stage shown before the owner. "Forward from X to Y" steps have no stage, so show the team the
+ * step was forwarded from (new_from) instead of a bare dash.
+ */
+export function activityStageLabel(activity: Activity) {
+  const stage = displayChoice(activity, tables.activity, "crad2_statge", "");
+  if (stage) return stage;
+  const from = displayValue(activity, "_new_from_value", null, "");
+  return from ? `Forwarded from ${from}` : "-";
+}
+
+/** A step's attached file, downloadable from the timeline. */
+function TimelineAttachment({ activity }: { activity: Activity }) {
+  const notify = useToast();
+  const [busy, setBusy] = useState(false);
+  const name = activity.new_attachment_name;
+  if (!name) return null;
+  return (
+    <div className="timeline-meta timeline-attachment">
+      <span aria-hidden="true">📎</span>
+      <button
+        type="button"
+        className="link-button"
+        title={`Download ${name}`}
+        disabled={busy}
+        onClick={(event) => {
+          event.stopPropagation();
+          setBusy(true);
+          downloadActivityAttachment(activity, name)
+            .catch((error) => {
+              console.error("Attachment download", error);
+              notify({
+                kind: "error",
+                title: "Attachment not downloaded",
+                message: errorMessage(error),
+              });
+            })
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? "Downloading..." : name}
+      </button>
+    </div>
+  );
+}
 
 export function ActivityTimeline({
   activities,
@@ -74,6 +129,7 @@ export function ActivityTimeline({
                       : displayDateTime(a, "and_startdate"),
                   ],
                   ["Pending Date", displayDateTime(a, "crda1_pendingdate")],
+                  ["Attachment", a.new_attachment_name || "-"],
                 ].map(([label, value]) => (
                   <div className="step-detail" key={label}>
                     <strong>{label}</strong>
@@ -100,9 +156,13 @@ export function ActivityTimeline({
             <div className="node-dot" />
             <div className="timeline-title">{a.crad2_subject}</div>
             <div className="timeline-meta">
-              {displayChoice(a, tables.activity, "crad2_statge")} |{" "}
-              {displayValue(a, "_ownerid_value")}
+              {activityStageLabel(a)} | {displayValue(a, "_ownerid_value")}
             </div>
+            {isForwardedActivity(a) && (
+              <div className="timeline-meta">
+                Forwarded To: {displayValue(a, "_crad2_forwardtoteam_value")}
+              </div>
+            )}
             <div className="timeline-meta">
               {displayChoice(a, tables.activity, "crad2_status")} |{" "}
               {a.crad2_status === 408520000
@@ -111,8 +171,10 @@ export function ActivityTimeline({
             </div>
             <div className="timeline-meta">
               Previous Activity:{" "}
-              {displayValue(a, "_crad2_previousactivity_value")}
+              {previousActivityLabel(a, activities) ??
+                displayValue(a, "_crad2_previousactivity_value")}
             </div>
+            <TimelineAttachment activity={a} />
           </div>
         ))}
       </div>

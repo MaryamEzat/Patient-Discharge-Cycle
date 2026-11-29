@@ -1291,7 +1291,7 @@ td.delay-duration {
   border-color: var(--bronze);
 }
 
-.btn-refresh-worklist {
+.btn-clear-filters {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1308,7 +1308,7 @@ td.delay-duration {
   transition: all 0.15s ease;
 }
 
-.btn-refresh-worklist:hover {
+.btn-clear-filters:hover {
   background: #a37237;
   border-color: #a37237;
   transform: translateY(-1px);
@@ -2691,7 +2691,7 @@ button:disabled {
     flex-wrap: wrap;
     justify-content: flex-start;
   }
-  .filter-controls-group .btn-refresh-worklist {
+  .filter-controls-group .btn-clear-filters {
     flex: 0 0 auto;
     white-space: nowrap;
   }
@@ -3414,7 +3414,7 @@ details > summary {
     box-sizing: border-box;
   }
 
-  .btn-refresh-worklist {
+  .btn-clear-filters {
     grid-column: 1 / -1;
     width: 100% !important;
     min-width: 0 !important;
@@ -3423,7 +3423,7 @@ details > summary {
 
   .modern-select,
   .modern-date-input,
-  .btn-refresh-worklist {
+  .btn-clear-filters {
     width: 100%;
     height: 40px;
     box-sizing: border-box;
@@ -3514,7 +3514,7 @@ details > summary {
 
   .select-wrapper,
   .date-input-group,
-  .btn-refresh-worklist {
+  .btn-clear-filters {
     grid-column: 1;
     min-width: 0 !important;
   }
@@ -3870,7 +3870,7 @@ details > summary {
     border-radius: 50%;
     background: var(--green);
   }
-  .btn-refresh-worklist {
+  .btn-clear-filters {
     grid-column: auto;
     width: auto !important;
     min-width: 0 !important;
@@ -3892,7 +3892,7 @@ details > summary {
     grid-row: 2;
     justify-self: start;
   }
-  .filter-controls-group.has-business-unit .btn-refresh-worklist {
+  .filter-controls-group.has-business-unit .btn-clear-filters {
     grid-column: 2;
     grid-row: 2;
     width: 100% !important;
@@ -3906,7 +3906,7 @@ details > summary {
     grid-column: auto;
     grid-row: auto;
   }
-  .filter-controls-group.has-business-unit.is-delayed .btn-refresh-worklist {
+  .filter-controls-group.has-business-unit.is-delayed .btn-clear-filters {
     grid-column: 1 / -1;
     grid-row: auto;
   }

@@ -743,8 +743,7 @@ button:hover {
 
 .btn-primary,
 #refreshWorklist,
-.btn-submit,
-.btn-refresh-worklist {
+.btn-submit {
   border-color: var(--ta-primary-600);
   background: linear-gradient(180deg, var(--ta-primary-600) 0%, var(--ta-primary-700) 100%);
   color: #ffffff;
@@ -755,8 +754,7 @@ button:hover {
 
 .btn-primary:hover,
 #refreshWorklist:hover,
-.btn-submit:hover,
-.btn-refresh-worklist:hover {
+.btn-submit:hover {
   background: linear-gradient(180deg, var(--ta-primary-700) 0%, var(--ta-primary-800) 100%);
   border-color: var(--ta-primary-700);
   color: #ffffff;
@@ -803,9 +801,186 @@ button:disabled:hover {
 }
 
 .btn-primary:disabled,
-.btn-submit:disabled,
-.btn-refresh-worklist:disabled {
+.btn-submit:disabled {
   box-shadow: none;
+}
+
+/* ---------- Clear filters: quiet until something is filtered ---------- */
+.btn-clear-filters {
+  justify-content: center;
+  background: var(--ta-surface-solid);
+  border: 1px solid var(--ta-neutral-200);
+  border-radius: var(--ta-radius-button);
+  color: var(--ta-neutral-500);
+  font-weight: 600;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.btn-clear-filters.has-filters {
+  background: var(--ta-primary-50);
+  border-color: var(--ta-primary-200);
+  color: var(--ta-primary-700);
+}
+
+.btn-clear-filters.has-filters:hover {
+  background: var(--ta-primary-100);
+  border-color: var(--ta-primary-600);
+  color: var(--ta-primary-700);
+  transform: none;
+  box-shadow: var(--ta-shadow-soft);
+}
+
+.btn-clear-filters:disabled,
+.btn-clear-filters:disabled:hover {
+  background: var(--ta-surface-solid);
+  border-color: var(--ta-neutral-200);
+  color: var(--ta-neutral-500);
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+.btn-clear-filters .filter-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ta-primary-600);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+}
+
+/* ---------- A filter control that is narrowing the list ---------- */
+.select-wrapper.is-active .modern-select,
+.select-wrapper.is-active .responsive-select {
+  border-color: var(--ta-primary-600) !important;
+  background: var(--ta-primary-50) !important;
+  color: var(--ta-primary-700) !important;
+  font-weight: 600;
+}
+
+.select-wrapper.is-active .filter-icon {
+  color: var(--ta-primary-600);
+}
+
+.compact-date-filter.is-active .responsive-date-trigger {
+  border-color: var(--ta-primary-600) !important;
+  background: var(--ta-primary-50) !important;
+  color: var(--ta-primary-700) !important;
+  position: relative;
+}
+
+.compact-date-filter.is-active .responsive-date-trigger::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ta-primary-600);
+}
+
+/* ---------- Applied filters line ---------- */
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: -6px 0 14px;
+  padding: 8px 12px;
+  background: var(--ta-primary-50);
+  border: 1px solid var(--ta-primary-200);
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.active-filters-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--ta-primary-700);
+}
+
+.active-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  background: var(--ta-surface-solid);
+  border: 1px solid var(--ta-primary-200);
+  border-radius: 999px;
+  color: var(--ta-neutral-600);
+}
+
+.active-filter-label {
+  white-space: nowrap;
+}
+
+.active-filter-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+  font-weight: 600;
+  color: var(--ta-primary-700);
+}
+
+.active-filter-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ta-neutral-500);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.active-filter-chip button:hover {
+  background: var(--ta-primary-100);
+  color: var(--ta-primary-700);
+}
+
+.active-filters-count {
+  margin-left: auto;
+  color: var(--ta-neutral-600);
+  white-space: nowrap;
+}
+
+.active-filters-count strong {
+  color: var(--ta-primary-700);
+}
+
+@media (max-width: 640px) {
+  .active-filters-count {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .active-filter-value {
+    max-width: 150px;
+  }
 }
 
 button:focus-visible {
@@ -1268,3 +1443,231 @@ textarea:focus,
     border-radius: 10px;
   }
 }
+
+/* Team filter: same footprint as Business Unit / Status in the filter row. */
+.team-filter-wrapper {
+  flex: 0 0 170px;
+  width: 170px;
+}
+.team-filter-wrapper .modern-select {
+  width: 170px !important;
+  max-width: 170px !important;
+}
+
+/* Narrow filter card (phones, tablets, narrow embeds): one wrapping row instead of the older
+   overlapping grid rules. Selects share the width two-up, the date button stays square and
+   Clear filters keeps its full label. */
+@container worklist-filters (max-width: 760px) {
+  .filter-card .filter-controls-group {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 8px;
+    width: 100%;
+  }
+  .filter-card .filter-controls-group > * {
+    grid-column: auto !important;
+    grid-row: auto !important;
+  }
+  .filter-card .filter-controls-group > .select-wrapper {
+    flex: 1 1 140px;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  .filter-card .filter-controls-group > .select-wrapper .modern-select {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .filter-card .filter-controls-group > .compact-date-filter {
+    flex: 0 0 42px;
+    width: 42px !important;
+  }
+  .filter-card .filter-controls-group > .btn-clear-filters {
+    flex: 1 0 auto;
+    width: auto !important;
+    min-width: max-content !important;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- Toast notifications (success / failure after an action) ---------- */
+.toast-stack {
+  position: fixed;
+  top: 88px;
+  right: 20px;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px 12px 12px 14px;
+  border-radius: 12px;
+  background: var(--ta-surface-solid);
+  border: 1px solid var(--ta-surface-line);
+  border-left-width: 4px;
+  box-shadow: var(--ta-shadow-dialog);
+  animation: toast-in 0.18s ease-out;
+}
+.toast-success { border-left-color: var(--ta-success-700); }
+.toast-error { border-left-color: var(--ta-danger-600); }
+.toast-info { border-left-color: var(--ta-info-600); }
+.toast-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+.toast-success .toast-icon { color: var(--ta-success-700); background: var(--ta-success-50); }
+.toast-error .toast-icon { color: var(--ta-danger-600); background: var(--ta-danger-50); }
+.toast-info .toast-icon { color: var(--ta-info-600); background: var(--ta-info-50); }
+.toast-title { font-size: 13.5px; font-weight: 600; color: var(--ta-neutral-800); line-height: 1.35; }
+.toast-message { margin-top: 2px; font-size: 12.5px; color: var(--ta-neutral-600); line-height: 1.4; overflow-wrap: anywhere; }
+.toast-close {
+  border: 0;
+  background: transparent;
+  color: var(--ta-neutral-500);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  box-shadow: none;
+  min-height: 0;
+}
+.toast-close:hover { color: var(--ta-neutral-800); }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 640px) {
+  .toast-stack { top: auto; bottom: 16px; right: 16px; left: 16px; width: auto; }
+}
+
+/* ---------- Spinner inside buttons / next to fields while working ---------- */
+.inline-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: inline-spin 0.7s linear infinite;
+  vertical-align: -2px;
+  flex: none;
+}
+@keyframes inline-spin { to { transform: rotate(360deg); } }
+.btn-working {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .inline-spinner { animation-duration: 1.6s; }
+  .toast { animation: none; }
+}
+
+/* ---------- Required field left empty on save ---------- */
+.form-row.is-invalid .label { color: var(--ta-danger-600); }
+.form-row.is-invalid input,
+.form-row.is-invalid textarea,
+.form-row.is-invalid select,
+.form-row.is-invalid .responsive-select,
+.form-row.is-invalid .modern-select,
+.form-row.is-invalid .lookup-wrap input {
+  border-color: var(--ta-danger-500) !important;
+  box-shadow: 0 0 0 3px var(--ta-danger-100) !important;
+}
+.field-error {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ta-danger-600);
+}
+.form-error-summary {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ta-danger-50);
+  border: 1px solid var(--ta-danger-100);
+  color: var(--ta-danger-600);
+  font-size: 13px;
+}
+
+/* ---------- Attachment row on the activity form and timeline ---------- */
+.attachment-field { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.attachment-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ta-primary-50);
+  border: 1px solid var(--ta-primary-100);
+  font-size: 13px;
+  min-width: 0;
+}
+.attachment-current .attachment-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ta-neutral-800);
+}
+.attachment-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ta-primary-700); }
+.link-button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  box-shadow: none;
+  color: var(--ta-primary-600);
+  font-weight: 600;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link-button:disabled { opacity: 0.6; cursor: default; }
+.timeline-attachment { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.timeline-attachment .link-button { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.forward-stuck {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ta-amber-50);
+  border: 1px solid var(--ta-amber-100);
+  color: var(--ta-amber-700);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.forward-stuck strong { color: var(--ta-neutral-800); }
+
+/* ---------- Every step cleared: no form to fill ---------- */
+.activity-form.steps-complete {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 22px;
+}
+.steps-complete-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--ta-success-700);
+  background: var(--ta-success-50);
+}
+.steps-complete-title { font-size: 15px; font-weight: 600; color: var(--ta-neutral-800); }
+.steps-complete-text { margin-top: 4px; font-size: 13px; line-height: 1.45; color: var(--ta-neutral-600); }

@@ -16,6 +16,7 @@ const filters: Filters = {
   status: "",
   dischargeDate: "",
   businessUnit: "2",
+  team: "",
   unit: "",
   dischargeType: "",
   dateFrom: "",
@@ -37,10 +38,13 @@ it("filters Egypt business units by the Patient Discharge Entity ID", () => {
   );
 });
 
-it("uses active Egypt candidates and the date-aware clinical threshold", () => {
+it("uses the model-driven Delayed EGY Cases criteria for the Delays view", () => {
   expect(DELAYED_EGYPT_FILTER).toBe(
-    "(new_entityid eq '1' or new_entityid eq '2' or new_entityid eq '4') and (crad2_status eq 408520000 or crad2_status eq 408520001)",
+    "cr301_currentdischargetat gt 120 and (new_entityid eq '1' or new_entityid eq '2' or new_entityid eq '4')",
   );
+});
+
+it("keeps the date-aware clinical threshold for Egypt patients", () => {
   expect(
     isDelayedEgyptPatient(
       {
@@ -89,14 +93,15 @@ it("formats stored minute durations for display", () => {
   expect(formatDuration("invalid")).toBe("-");
 });
 
-it("sorts delayed durations numerically from highest to lowest", () => {
+it("sorts delayed cases by Last Activity, newest first, like the model-driven view", () => {
   const rows = [
-    { crad2_patientdischargeid: "nine-hours", cr301_currentdischargetat: 540 },
-    { crad2_patientdischargeid: "ten-hours", cr301_currentdischargetat: 600 },
+    { crad2_patientdischargeid: "older", cr301_currentdischargetat: 9000, new_lastactivity: "2026-10-01T10:00:00Z" },
+    { crad2_patientdischargeid: "no-activity", cr301_currentdischargetat: 9999 },
+    { crad2_patientdischargeid: "newer", cr301_currentdischargetat: 540, new_lastactivity: "2026-11-24T15:25:13Z" },
   ] as Patient[];
   expect(
     sortDelayedPatients(rows).map((row) => row.crad2_patientdischargeid),
-  ).toEqual(["ten-hours", "nine-hours"]);
+  ).toEqual(["newer", "older", "no-activity"]);
 });
 
 it("deduplicates and sorts the normal worklist by Last Activity descending", () => {
@@ -167,4 +172,18 @@ it("server search uses the discharge table's own visit column", async () => {
   const filter = buildSearchFilter("1487265");
   expect(filter).toContain("contains(crad2_visitid, '1487265')");
   expect(filter).not.toContain("and_visitid");
+});
+
+it("applies the Team filter with the model-driven Pendings rules on the main worklist", () => {
+  const owner = "_ownerid_value@OData.Community.Display.V1.FormattedValue";
+  const rows = [
+    { crad2_patientdischargeid: "open-nursing", crad2_status: 408520001, new_entityid: "2", [owner]: "SMH-Nursing" },
+    { crad2_patientdischargeid: "done-nursing", crad2_status: 408520002, new_entityid: "2", [owner]: "SMH-Nursing" },
+    { crad2_patientdischargeid: "open-billing", crad2_status: 408520000, new_entityid: "2", [owner]: "SMH-Billing" },
+    { crad2_patientdischargeid: "other-hospital", crad2_status: 408520001, new_entityid: "4", [owner]: "AMH-Nursing" },
+  ] as unknown as Patient[];
+  expect(
+    filterPatients(rows, { ...filters, team: "nursing" }).map((r) => r.crad2_patientdischargeid),
+  ).toEqual(["open-nursing"]);
+  expect(filterPatients(rows, { ...filters, team: "" })).toHaveLength(3);
 });

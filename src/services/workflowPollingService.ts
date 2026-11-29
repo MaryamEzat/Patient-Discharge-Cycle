@@ -4,6 +4,9 @@ export interface WorkflowSnapshot {
   parent: Patient;
   activities: Activity[];
 }
+/** Cache key for a patient page's data, so the worklist can seed it before the page opens. */
+export const patientSnapshotKey = (id: string) =>
+  `patient-snapshot:${id.toLowerCase()}`;
 export async function captureDischargeWorkflowState(
   id: string,
 ): Promise<WorkflowSnapshot> {

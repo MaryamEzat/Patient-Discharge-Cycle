@@ -6,7 +6,7 @@ import {
   type Patient,
   type Filters,
 } from "../services/dischargeService";
-import { recordsForScope, type Scope } from "../scope/scope";
+import type { Scope } from "../scope/scope";
 
 export interface ProgressiveDischargesResult {
   rows: Patient[];
@@ -15,8 +15,15 @@ export interface ProgressiveDischargesResult {
   statusMessage: string;
   error: unknown;
   refresh: () => void;
+  /** Merge rows changed in Dataverse (auto-refresh) without reloading the list. */
+  applyChanges: (changed: Patient[]) => void;
 }
 
+/**
+ * Today's discharges first (the list is usable as soon as they arrive), then every open case,
+ * then each of the last 7 days, then older history newest-first, added page by page.
+ * Every query is limited to the selected country on the server.
+ */
 export function useProgressiveDischarges(
   filters: Filters,
   scope: Scope | null,
@@ -65,79 +72,90 @@ export function useProgressiveDischarges(
       }
       setError(null);
 
+      // Merge rather than replace, so rows found by a server search while history is still
+      // streaming are not wiped by the next chunk.
+      const show = (incoming: Patient[]) => {
+        if (incoming.length > 0)
+          setRows((previous) => mergeAndSortPatients(previous, incoming));
+      };
+
       (async () => {
         try {
-          // Step 1: Fetch Today's records directly from Dataverse
-          const todayRows = recordsForScope(
-            await dischargeService.listToday(signal),
-            scope,
-          );
+          // Step 1: today
+          const todayRows = await dischargeService.listToday(scope, signal);
           if (signal.aborted) return;
-
-          setRows((prev) => mergeAndSortPatients(prev, todayRows));
+          show(todayRows);
           if (!preserveRows) setInitialTodayLoading(false);
           const countToday = todayRows.length;
+          setBackgroundHistoryLoading(true);
           setStatusMessage(
             preserveRows
               ? "Refreshing earlier discharges in the background..."
-              : `${countToday} discharges today`,
+              : `${countToday} discharges today • Loading earlier records in background...`,
           );
-
-          // Step 2: Progressively load history (Yesterday, Day 2..Day 7, then older)
-          setBackgroundHistoryLoading(true);
-          if (!preserveRows)
-            setStatusMessage(
-              `${countToday} discharges today • Loading earlier records in background...`,
-            );
 
           let cumulativeRows = todayRows;
           let refreshComplete = true;
 
-          // Load Days 1 through 7 progressively
+          // Step 1b: every open case, whatever its date (~1s), so the Team filter and its counts
+          // are complete without waiting for the older history below.
+          try {
+            const openRows = await dischargeService.listOpen(scope, signal);
+            if (signal.aborted) return;
+            cumulativeRows = mergeAndSortPatients(cumulativeRows, openRows);
+            show(openRows);
+          } catch {
+            if (signal.aborted) return;
+            refreshComplete = false;
+          }
+
+          // Step 2: each of the last 7 days
           for (let daysAgo = 1; daysAgo <= 7; daysAgo++) {
             if (signal.aborted) return;
             try {
-              const dayRows = recordsForScope(
-                await dischargeService.listForDay(daysAgo, signal),
+              const dayRows = await dischargeService.listForDay(
+                daysAgo,
                 scope,
+                signal,
               );
               if (signal.aborted) return;
-              if (dayRows.length > 0) {
-                cumulativeRows = mergeAndSortPatients(cumulativeRows, dayRows);
-                // Merge rather than replace, so rows found by a server search while history is
-                // still streaming are not wiped by the next chunk.
-                setRows((previous) => mergeAndSortPatients(previous, dayRows));
-              }
-            } catch (dayError) {
-              // Ignore single day cancellation or transient error during progressive history stream
+              cumulativeRows = mergeAndSortPatients(cumulativeRows, dayRows);
+              show(dayRows);
+            } catch {
+              // A single day failing does not stop the rest of the history.
               if (signal.aborted) return;
               refreshComplete = false;
             }
           }
 
-          // Load remaining historical records older than 7 days ago
+          // Step 3: older history, newest first, shown page by page as it arrives
           if (!signal.aborted) {
             const { startISO: day7StartISO } = getLocalDateRangeISO(7);
             try {
-              const olderRows = recordsForScope(
-                await dischargeService.listOlderThan(day7StartISO, signal),
+              await dischargeService.listOlderThan(
+                day7StartISO,
                 scope,
+                signal,
+                (loaded) => {
+                  if (!signal.aborted && !preserveRows)
+                    setStatusMessage(
+                      `${countToday} discharges today • ${loaded.toLocaleString()} earlier records loaded, loading more...`,
+                    );
+                },
+                (page) => {
+                  if (signal.aborted) return;
+                  cumulativeRows = mergeAndSortPatients(cumulativeRows, page);
+                  show(page);
+                },
               );
-              if (signal.aborted) return;
-              if (olderRows.length > 0) {
-                cumulativeRows = mergeAndSortPatients(
-                  cumulativeRows,
-                  olderRows,
-                );
-                setRows((previous) => mergeAndSortPatients(previous, olderRows));
-              }
-            } catch (olderError) {
+            } catch {
               if (signal.aborted) return;
               refreshComplete = false;
             }
           }
 
           if (!signal.aborted) {
+            // A complete refresh replaces the list, so records removed in Dataverse disappear.
             if (preserveRows && refreshComplete) setRows(cumulativeRows);
             setBackgroundHistoryLoading(false);
             setStatusMessage("");
@@ -166,7 +184,7 @@ export function useProgressiveDischarges(
     };
   }, [loadData]);
 
-  // Server-side Date Filter query trigger
+  // Server-side Date Filter query trigger (the date may be older than what has loaded so far)
   useEffect(() => {
     const selectedDate = filters.dischargeDate;
     if (
@@ -177,9 +195,8 @@ export function useProgressiveDischarges(
       currentDateFilterRef.current = selectedDate;
       const controller = new AbortController();
       dischargeService
-        .listForDateStr(selectedDate, controller.signal)
+        .listForDateStr(selectedDate, scope, controller.signal)
         .then((dateRows) => {
-          dateRows = recordsForScope(dateRows, scope);
           if (dateRows.length > 0) {
             setRows((prev) => mergeAndSortPatients(prev, dateRows));
           }
@@ -197,9 +214,8 @@ export function useProgressiveDischarges(
       const timer = setTimeout(() => {
         const controller = new AbortController();
         dischargeService
-          .searchServer(term, controller.signal)
+          .searchServer(term, scope, controller.signal)
           .then((searchRows) => {
-            searchRows = recordsForScope(searchRows, scope);
             if (searchRows.length > 0) {
               setRows((prev) => mergeAndSortPatients(prev, searchRows));
             }
@@ -214,6 +230,11 @@ export function useProgressiveDischarges(
     loadData(true);
   }, [loadData]);
 
+  const applyChanges = useCallback((changed: Patient[]) => {
+    if (changed.length > 0)
+      setRows((previous) => mergeAndSortPatients(previous, changed));
+  }, []);
+
   return {
     rows,
     initialTodayLoading,
@@ -221,5 +242,6 @@ export function useProgressiveDischarges(
     statusMessage,
     error,
     refresh,
+    applyChanges,
   };
 }

@@ -12,6 +12,7 @@ import { LoadingState } from "./LoadingState";
 import { ErrorState, errorMessage } from "./ErrorState";
 import { RecordLink } from "./RecordLink";
 import { Modal } from "./Modal";
+import { InlineSpinner, useToast } from "./Toast";
 
 export function AlertsPanel({
   patient,
@@ -23,6 +24,7 @@ export function AlertsPanel({
   const alerts = useResource(
     () => alertService.list(patient.crad2_patientdischargeid),
     [patient.crad2_patientdischargeid, revision],
+    { cacheKey: `alerts:${patient.crad2_patientdischargeid.toLowerCase()}` },
   );
   const [create, setCreate] = useState(false);
   const [comment, setComment] = useState("");
@@ -42,6 +44,7 @@ export function AlertsPanel({
       patient.crad2_dischargereference,
     ],
   );
+  const notify = useToast();
   async function save() {
     setBusy(true);
     setError("");
@@ -50,6 +53,7 @@ export function AlertsPanel({
       setCreate(false);
       setComment("");
       alerts.refresh();
+      notify({ kind: "success", title: "Alert added" });
     } catch (e) {
       console.error("Alert create failed", e);
       setError(errorMessage(e));
@@ -77,7 +81,7 @@ export function AlertsPanel({
           </button>
         </div>
       </div>
-      {alerts.loading ? (
+      {alerts.loading && !alerts.data ? (
         <LoadingState message="Loading discharge alerts..." />
       ) : alerts.error ? (
         <ErrorState error={alerts.error} retry={alerts.refresh} />
@@ -119,7 +123,7 @@ export function AlertsPanel({
           We did not find anything to show here.
         </div>
       )}
-      {!alerts.loading && !alerts.error && (
+      {alerts.data && !alerts.error && (
         <div className="small">Rows: {alerts.data?.length || 0}</div>
       )}
       {create && (
@@ -165,9 +169,10 @@ export function AlertsPanel({
               </button>
               <button
                 disabled={busy}
-                className="btn-primary"
+                className="btn-primary btn-working"
                 onClick={() => void save()}
               >
+                {busy && <InlineSpinner />}
                 {busy ? "Saving..." : "Save Alert"}
               </button>
             </div>

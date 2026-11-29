@@ -5,6 +5,7 @@ import {
   activityBusinessRules,
   activityRules,
   activityService,
+  missingActivityFields,
   searchDelayReasons,
   searchTeams,
   type Activity,
@@ -14,17 +15,28 @@ import { choiceOptions, physicalQuestions, tables } from "../config/schema";
 import { displayValue } from "../presentation/format";
 import { LookupInput } from "./LookupInput";
 import { errorMessage } from "./ErrorState";
+import { InlineSpinner, useToast } from "./Toast";
+import { downloadActivityAttachment } from "./attachments";
 export function Field({
   label,
   children,
+  invalid = false,
 }: {
   label: string;
   children: ReactNode;
+  /** Required and still empty after Save was pressed: shown in red with a hint. */
+  invalid?: boolean;
 }) {
   return (
-    <div className="form-row">
+    <div
+      className={`form-row${invalid ? " is-invalid" : ""}`}
+      data-invalid={invalid || undefined}
+    >
       <div className="label">{label}</div>
-      {children}
+      <div>
+        {children}
+        {invalid && <div className="field-error">This field is required.</div>}
+      </div>
     </div>
   );
 }
@@ -58,17 +70,24 @@ export function ActivityPanel({
   activity,
   onSave,
   busy,
+  checking = false,
   refresh,
   physicalDelayReasonRequired = false,
   isEgyptPatient,
+  previousLabel,
 }: {
   activity: Activity;
   onSave: (input: ActivityInput) => Promise<void>;
   busy: boolean;
+  /** The page opened from cached data and is confirming it: typing is fine, saving waits. */
+  checking?: boolean;
   refresh: () => void;
   physicalDelayReasonRequired?: boolean;
   isEgyptPatient?: boolean;
+  /** Shown when the step has no Previous Activity recorded (the step before it). */
+  previousLabel?: string;
 }) {
+  const notify = useToast();
   const rules = activityRules(activity);
   const [input, setInput] = useState<ActivityInput>({
     action: "",
@@ -90,61 +109,98 @@ export function ActivityPanel({
         }
       : undefined,
     comment: activity.new_comment || "",
-    physical: {},
+    // Show answers already saved on the step, as the model-driven form does.
+    physical: Object.fromEntries(
+      physicalQuestions
+        .map(([field]) => [field, activity[field]] as const)
+        .filter(([, value]) => typeof value === "number")
+        .map(([field, value]) => [field, String(value)]),
+    ),
   });
   const businessRules = activityBusinessRules(
     activity,
     input.action,
     isEgyptPatient,
   );
-  const [fileBusy, setFileBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  // Required fields are highlighted only after the first Save attempt, then update as they fill.
+  const [showErrors, setShowErrors] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  // The file just uploaded, shown at once while the page re-reads the step.
+  const [uploadedName, setUploadedName] = useState("");
+  const fileBusy = uploading || downloading;
   const set = <K extends keyof ActivityInput>(
     key: K,
     value: ActivityInput[K],
   ) => setInput((i) => ({ ...i, [key]: value }));
+  const validation = { physicalDelayReasonRequired, isEgyptPatient };
+  const missing = showErrors
+    ? missingActivityFields(activity, input, validation)
+    : [];
+  const invalid = (key: string) => missing.includes(key);
+  const attachmentName = uploadedName || activity.new_attachment_name || "";
   async function upload(file?: File) {
     if (!file) return;
-    setFileBusy(true);
-    setMessage("");
+    setUploading(true);
     try {
       await activityService.upload(activity.crad2_dischargeactivityid, file);
-      setMessage("The attachment was uploaded successfully.");
+      setUploadedName(file.name);
+      notify({ kind: "success", title: "Attachment uploaded", message: file.name });
       refresh();
     } catch (e) {
       console.error("Attachment upload", e);
-      setMessage(errorMessage(e));
+      notify({
+        kind: "error",
+        title: "Attachment not uploaded",
+        message: errorMessage(e),
+      });
     } finally {
-      setFileBusy(false);
+      setUploading(false);
     }
   }
   async function download() {
-    setFileBusy(true);
+    setDownloading(true);
     try {
-      const file = await activityService.download(
-        activity.crad2_dischargeactivityid,
-      );
-      const binary = atob(file.data || "");
-      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes]));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = file.fileName || activity.new_attachment_name || "attachment";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadActivityAttachment(activity, attachmentName);
     } catch (e) {
       console.error("Attachment download", e);
-      setMessage(errorMessage(e));
+      notify({
+        kind: "error",
+        title: "Attachment not downloaded",
+        message: errorMessage(e),
+      });
     } finally {
-      setFileBusy(false);
+      setDownloading(false);
     }
   }
   return (
     <div className="activity-form">
       <form
         className="activity-form-inner"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || checking || fileBusy) return;
+          const form = e.currentTarget;
+          const empty = missingActivityFields(activity, input, validation);
+          if (empty.length) {
+            setShowErrors(true);
+            notify({
+              kind: "error",
+              title: "Activity not saved",
+              message:
+                empty.length === 1
+                  ? "Fill in the highlighted field first."
+                  : `Fill in the ${empty.length} highlighted fields first.`,
+            });
+            // Bring the first empty field into view.
+            requestAnimationFrame(() =>
+              form
+                .querySelector("[data-invalid]")
+                ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+            );
+            return;
+          }
           void onSave(input);
         }}
       >
@@ -152,7 +208,12 @@ export function ActivityPanel({
           <div className="panel-label">Activity Update</div>
           <div className="activity-title">{activity.crad2_subject}</div>
         </div>
-        <fieldset disabled={busy || fileBusy}>
+        {missing.length > 0 && (
+          <div className="form-error-summary" role="alert">
+            Fill in the required fields highlighted below before saving.
+          </div>
+        )}
+        <fieldset disabled={busy}>
           <Field label="Subject">
             <input
               aria-label="Subject"
@@ -162,7 +223,10 @@ export function ActivityPanel({
           </Field>
           {rules.initiation && (
             <>
-              <Field label="Discharge Instructions *">
+              <Field
+                label="Discharge Instructions *"
+                invalid={invalid("instructions")}
+              >
                 <Select
                   label="Discharge Instructions"
                   value={input.instructions}
@@ -170,7 +234,10 @@ export function ActivityPanel({
                   options={{ true: "Yes", false: "No" }}
                 />
               </Field>
-              <Field label="Pharmacy Return *">
+              <Field
+                label="Pharmacy Return *"
+                invalid={invalid("pharmacyReturn")}
+              >
                 <Select
                   label="Pharmacy Return"
                   value={input.pharmacyReturn}
@@ -187,7 +254,7 @@ export function ActivityPanel({
               </Field>
             </>
           )}
-          <Field label="Action *">
+          <Field label="Action *" invalid={invalid("action")}>
             <Select
               label="Action"
               value={input.action}
@@ -202,7 +269,7 @@ export function ActivityPanel({
             </div>
           )}
           {businessRules.withDues && (
-            <Field label="With dues *">
+            <Field label="With dues *" invalid={invalid("withDues")}>
               <Select
                 label="With dues"
                 value={input.withDues}
@@ -212,7 +279,10 @@ export function ActivityPanel({
             </Field>
           )}
           {businessRules.homeMedicationDispensing && (
-            <Field label="Home Medication Dispensing? *">
+            <Field
+              label="Home Medication Dispensing? *"
+              invalid={invalid("homeMedicationDispensingRequired")}
+            >
               <Select
                 label="Home Medication Dispensing"
                 value={input.homeMedicationDispensingRequired}
@@ -225,7 +295,7 @@ export function ActivityPanel({
             </Field>
           )}
           {(rules.delay || (rules.physical && physicalDelayReasonRequired)) && (
-            <Field label="Delay Reason *">
+            <Field label="Delay Reason *" invalid={invalid("delayReason")}>
               <LookupInput
                 label="Look for Delay Reason"
                 search={searchDelayReasons}
@@ -235,9 +305,13 @@ export function ActivityPanel({
             </Field>
           )}
           {rules.physical &&
-            input.action === "408520000" &&
+            input.action !== "" &&
             physicalQuestions.map(([field, label]) => (
-              <Field label={label + " *"} key={field}>
+              <Field
+                label={label + " *"}
+                key={field}
+                invalid={invalid(`physical:${field}`)}
+              >
                 <Select
                   label={label}
                   value={input.physical[field] ?? ""}
@@ -257,24 +331,42 @@ export function ActivityPanel({
             />
           </Field>
           <Field label="Attachment">
-            <div>
-              <input
-                aria-label="Attachment"
-                type="file"
-                onChange={(e) => {
-                  void upload(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-              {activity.new_attachment && (
-                <button type="button" onClick={() => void download()}>
-                  Download
-                </button>
+            <div className="attachment-field">
+              {attachmentName && (
+                <div className="attachment-current">
+                  <span aria-hidden="true">📎</span>
+                  <span className="attachment-name" title={attachmentName}>
+                    {attachmentName}
+                  </span>
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={fileBusy}
+                    onClick={() => void download()}
+                  >
+                    {downloading ? "Downloading..." : "Download"}
+                  </button>
+                </div>
+              )}
+              {uploading ? (
+                <div className="attachment-status" role="status">
+                  <InlineSpinner /> Uploading attachment...
+                </div>
+              ) : (
+                <input
+                  aria-label={attachmentName ? "Replace attachment" : "Attachment"}
+                  type="file"
+                  disabled={fileBusy}
+                  onChange={(e) => {
+                    void upload(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
               )}
             </div>
           </Field>
           {input.action === "2" && (
-            <Field label="Forward To *">
+            <Field label="Forward To *" invalid={invalid("team")}>
               <LookupInput
                 label="Search team to forward..."
                 search={searchTeams}
@@ -294,20 +386,29 @@ export function ActivityPanel({
             <input
               aria-label="Previous Activity"
               disabled
-              value={displayValue(activity, "_crad2_previousactivity_value")}
+              value={
+                previousLabel ??
+                displayValue(activity, "_crad2_previousactivity_value")
+              }
             />
           </Field>
           <div className="form-actions">
-            <button className="btn-primary" type="submit">
-              {busy ? "Saving..." : "Save Activity"}
+            <button
+              className="btn-primary btn-working"
+              type="submit"
+              disabled={checking || fileBusy}
+            >
+              {(busy || checking) && <InlineSpinner />}
+              {busy
+                ? "Saving..."
+                : checking
+                  ? "Checking latest..."
+                  : uploading
+                    ? "Wait for the upload..."
+                    : "Save Activity"}
             </button>
           </div>
         </fieldset>
-        {message && (
-          <div role="status" className="small">
-            {message}
-          </div>
-        )}
       </form>
     </div>
   );

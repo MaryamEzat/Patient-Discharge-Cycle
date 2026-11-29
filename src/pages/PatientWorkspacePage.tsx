@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   captureDischargeWorkflowState,
+  patientSnapshotKey,
   pollDischargeWorkflow,
   workflowSignal,
 } from "../services/workflowPollingService";
@@ -11,10 +12,17 @@ import {
   buildActivityPayload,
   hasHomeMedicationsActivity,
   HOME_MEDICATION_DISPENSING_YES,
+  isClearedActivity,
+  previousActivityLabel,
   type ActivityInput,
 } from "../services/activityService";
-import { tables } from "../config/schema";
+import { choiceOptions, tables } from "../config/schema";
+import { useToast } from "../components/Toast";
+import { displayDateTime } from "../presentation/format";
+import { dischargeService } from "../services/dischargeService";
+import { displayValue } from "../presentation/format";
 import { useResource } from "../hooks/useResource";
+import { AUTO_SYNC_INTERVAL_MS } from "../hooks/useAutoSync";
 import { PatientIdentity } from "../components/PatientIdentity";
 import { DischargeState } from "../components/DischargeState";
 import { ActivityTimeline } from "../components/ActivityTimeline";
@@ -46,9 +54,18 @@ export function PatientWorkspacePage({
   revision: number;
   onChanged: () => void;
 }) {
+  // Opens at once with the worklist's row and steps (or the last visit's data), then confirms
+  // against Dataverse in the background; saving waits for that check.
   const resource = useResource(
     () => captureDischargeWorkflowState(id),
     [id, revision],
+    { cacheKey: patientSnapshotKey(id) },
+  );
+  // Patient Code is a slow lookup (~0.9s), so it fills in on its own without holding the page.
+  const patientCode = useResource(
+    () => dischargeService.getPatientCode(id),
+    [id],
+    { cacheKey: `patient-code:${id.toLowerCase()}` },
   );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -59,6 +76,41 @@ export function PatientWorkspacePage({
   const [completionPermitReady, setCompletionPermitReady] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const cancellation = useRef<AbortController | undefined>(undefined);
+  const notify = useToast();
+
+  // Auto-refresh: pick up steps other teams complete while this page is open. The new data is
+  // swapped in silently (no loading screen) and only when something actually changed; the form
+  // only resets if the active step itself changed. Skipped while a save is in progress.
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const dataRef = useRef(resource.data);
+  dataRef.current = resource.data;
+  const setResourceData = resource.setData;
+  useEffect(() => {
+    const key = (s: NonNullable<typeof resource.data>) =>
+      JSON.stringify([
+        s.parent.crad2_status,
+        s.parent.modifiedon,
+        s.activities.map((a) => [a.crad2_dischargeactivityid, a.crad2_status, a.modifiedon]),
+      ]);
+    let running = false;
+    const timer = window.setInterval(async () => {
+      const current = dataRef.current;
+      if (running || busyRef.current || !current || document.visibilityState === "hidden")
+        return;
+      running = true;
+      try {
+        const latest = await captureDischargeWorkflowState(id);
+        if (!busyRef.current && dataRef.current && key(latest) !== key(dataRef.current))
+          setResourceData(latest);
+      } catch (error) {
+        console.error("Patient auto-refresh failed", error);
+      } finally {
+        running = false;
+      }
+    }, AUTO_SYNC_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [id, setResourceData]);
   useEffect(() => () => cancellation.current?.abort(), [id]);
   const isEgyptPatient = Boolean(
     egyptBusinessUnitFromEntityId(resource.data?.parent.new_entityid),
@@ -73,16 +125,16 @@ export function PatientWorkspacePage({
         .isPhysicalDischargeDelayReasonRequired
     : false;
   useEffect(() => {
-    if (!isEgyptPatient) return;
     setCurrentTime(new Date());
     const timer = window.setInterval(() => setCurrentTime(new Date()), 30000);
     return () => window.clearInterval(timer);
   }, [isEgyptPatient]);
-  const sequence = resource.data
+  const sequence: ReturnType<typeof activitySequence> = resource.data
     ? activitySequence(
         resource.data.activities,
         expectHomeMedications,
         isEgyptPatient,
+        currentTime.getTime(),
       )
     : { current: undefined, waitingForHomeMedications: false };
   const active = sequence.current;
@@ -95,12 +147,21 @@ export function PatientWorkspacePage({
       setExpectHomeMedications(false);
   }, [expectHomeMedications, resource.data]);
   async function save(input: ActivityInput) {
-    if (!active || !resource.data || busy) return;
+    if (!active || !resource.data || busy || resource.refreshing) return;
     const controller = new AbortController();
     cancellation.current?.abort();
     cancellation.current = controller;
     setBusy(true);
+    setMessage("Saving activity...");
     let saved = false;
+    const actionName =
+      choiceOptions(tables.activity, "crad2_status")[input.action] || "Updated";
+    const savedToast = () =>
+      notify({
+        kind: "success",
+        title: "Activity saved",
+        message: `${active.crad2_subject} — ${actionName}`,
+      });
     const waitForHomeMedications =
       activityRules(active).initiation &&
       input.action === "408520000" &&
@@ -130,7 +191,7 @@ export function PatientWorkspacePage({
       await activityService.save(active, input, activityValidation);
       saved = true;
       onChanged();
-      setMessage("Loading...");
+      setMessage("Updating the workflow...");
       await new Promise((r) => setTimeout(r, 500));
       controller.signal.throwIfAborted();
       const baseline = await captureDischargeWorkflowState(id);
@@ -148,6 +209,7 @@ export function PatientWorkspacePage({
         baseline.parent.crad2_status === COMPLETED_PATIENT_STATUS;
       if (workflowChanged && expectedActivityLoaded && expectedCompletionLoaded) {
         setMessage("");
+        savedToast();
       } else {
         const result = await pollDischargeWorkflow(
           id,
@@ -166,6 +228,7 @@ export function PatientWorkspacePage({
             : undefined,
         );
         latest = result.snapshot;
+        if (result.changed) savedToast();
         setMessage(
           result.changed
             ? ""
@@ -193,11 +256,18 @@ export function PatientWorkspacePage({
         if (!saved && waitForHomeMedications)
           setExpectHomeMedications(false);
         console.error("Activity operation failed", e);
-        setMessage(
-          saved
-            ? "Activity saved, but the latest workflow state could not be loaded. Refresh before making another update."
-            : errorMessage(e),
-        );
+        if (saved)
+          setMessage(
+            "Activity saved, but the latest workflow state could not be loaded. Refresh before making another update.",
+          );
+        else {
+          setMessage("");
+          notify({
+            kind: "error",
+            title: "Activity not saved",
+            message: errorMessage(e),
+          });
+        }
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -222,8 +292,12 @@ export function PatientWorkspacePage({
     setPermitBusy(true);
     setPermitError("");
     try {
+      // The permit prints the Patient Code, so wait for it here if it has not arrived yet.
+      const code =
+        patientCode.data ??
+        (await dischargeService.getPatientCode(id).catch(() => ({})));
       const permit = await exitPermitService.load(
-        resource.data.parent,
+        { ...resource.data.parent, ...code },
         resource.data.activities,
       );
       if (!permit) {
@@ -253,6 +327,7 @@ export function PatientWorkspacePage({
     return <ErrorState error={resource.error} retry={resource.refresh} />;
   const snapshot = resource.data;
   if (!snapshot) return null;
+  const parent = { ...snapshot.parent, ...patientCode.data };
   return (
     <section className="patient-panel">
       <div className="patient-header-bar">
@@ -300,10 +375,10 @@ export function PatientWorkspacePage({
         </div>
       </div>
       <div className="patient-body">
-        <PatientIdentity patient={snapshot.parent} />
+        <PatientIdentity patient={parent} />
         <section className="patient-main">
           <DischargeState
-            activity={active}
+            activity={active ?? sequence.waitingForForward}
             waitingForHomeMedications={
               sequence.waitingForHomeMedications
             }
@@ -314,7 +389,8 @@ export function PatientWorkspacePage({
               currentActivityId={
                 sequence.waitingForHomeMedications
                   ? null
-                  : active?.crad2_dischargeactivityid
+                  : (active ?? sequence.waitingForForward)
+                      ?.crad2_dischargeactivityid
               }
             />
           </div>
@@ -325,16 +401,65 @@ export function PatientWorkspacePage({
                 subtitle="The workflow is creating the required activity. This view will update automatically."
               />
             </div>
+          ) : sequence.waitingForForward ? (
+            <div className="activity-form">
+              <LoadingState
+                message={`Forwarded to ${displayValue(sequence.waitingForForward, "_crad2_forwardtoteam_value", null, "the selected team")}...`}
+                subtitle="The workflow is creating the forwarded team's step. This normally takes a few seconds; if it does not appear within 3 minutes, this step opens again so it can be forwarded elsewhere."
+              />
+            </div>
+          ) : active && isClearedActivity(active) ? (
+            // Every step is cleared. Offering the last step again would let it be cleared twice,
+            // which makes the workflow create duplicate steps.
+            <div className="activity-form steps-complete" role="status">
+              <div className="steps-complete-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              </div>
+              <div>
+                <div className="steps-complete-title">
+                  {snapshot.parent.crad2_status === COMPLETED_PATIENT_STATUS
+                    ? "Discharge completed"
+                    : "All steps are cleared"}
+                </div>
+                <div className="steps-complete-text">
+                  {snapshot.parent.crad2_status === COMPLETED_PATIENT_STATUS
+                    ? `Every discharge step is cleared. Last step: ${active.crad2_subject}.`
+                    : `${active.crad2_subject} was the last step and it is cleared. If the workflow adds another step, it will appear here automatically.`}
+                </div>
+              </div>
+            </div>
           ) : active ? (
+            <>
+            {sequence.forwardStuck && (
+              <div className="forward-stuck" role="status">
+                <strong>
+                  Forwarded to{" "}
+                  {displayValue(
+                    sequence.forwardStuck,
+                    "_crad2_forwardtoteam_value",
+                    null,
+                    "a team",
+                  )}{" "}
+                  on {displayDateTime(sequence.forwardStuck, "modifiedon")}
+                </strong>
+                , but the workflow has not created a step for that team. That
+                team may not receive discharge steps. Forward this step to
+                another team, or ask the system administrator to check the
+                workflow.
+              </div>
+            )}
             <ActivityPanel
               key={`${active.crad2_dischargeactivityid}-${active.modifiedon || ""}-${formVersion}-${revision}`}
               activity={active}
               onSave={save}
               busy={busy}
+              checking={resource.refreshing}
               refresh={resource.refresh}
               physicalDelayReasonRequired={physicalDelayReasonRequired}
               isEgyptPatient={isEgyptPatient}
+              previousLabel={previousActivityLabel(active, snapshot.activities)}
             />
+            </>
           ) : (
             <div className="activity-form">No activity selected.</div>
           )}

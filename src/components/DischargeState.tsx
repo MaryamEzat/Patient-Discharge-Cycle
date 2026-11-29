@@ -7,6 +7,7 @@ import {
 import { tables } from "../config/schema";
 import { StatusBadge } from "./StatusBadge";
 import { RecordLink } from "./RecordLink";
+import { activityStageLabel } from "./ActivityTimeline";
 export function DischargeState({
   activity,
   waitingForHomeMedications = false,
@@ -28,9 +29,7 @@ export function DischargeState({
             <div>
               <div className="panel-label">Current Activity</div>
               <div className="activity-title">{activity.crad2_subject}</div>
-              <div className="small">
-                {displayChoice(activity, tables.activity, "crad2_statge")}
-              </div>
+              <div className="small">{activityStageLabel(activity)}</div>
             </div>
             <div className="activity-actions-wrap">
               <StatusBadge

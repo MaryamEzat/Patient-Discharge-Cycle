@@ -1,4 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Patient,
   type Filters,
@@ -24,13 +30,27 @@ import {
 } from "../presentation/format";
 import { DashboardPage, DelayedDashboardPage } from "./DashboardPage";
 import { FilterBar } from "../components/FilterBar";
+import { cachedResource, primeResource } from "../hooks/useResource";
+import {
+  patientSnapshotKey,
+  type WorkflowSnapshot,
+} from "../services/workflowPollingService";
 import { StatusBadge } from "../components/StatusBadge";
 import { ActivityTimeline } from "../components/ActivityTimeline";
 import { LoadingState } from "../components/LoadingState";
 import { ErrorState } from "../components/ErrorState";
-import { egyptBusinessUnitFromEntityId, recordsForScope } from "../scope/scope";
+import { egyptBusinessUnitFromEntityId } from "../scope/scope";
 import { useScope } from "../scope/ScopeContext";
-import { ColumnHeaderMenu } from "../components/ColumnHeaderMenu";
+import {
+  ColumnHeaderMenu,
+  describeColumnFilter,
+} from "../components/ColumnHeaderMenu";
+import {
+  ActiveFilters,
+  type ActiveFilterChip,
+} from "../components/ActiveFilters";
+import { choiceOptions, tables } from "../config/schema";
+import { teamView } from "../config/teamViews";
 import {
   applyColumnFiltersLocally,
   applyManualColumnSort,
@@ -153,6 +173,14 @@ function getPageNumbers(current: number, total: number): (number | string)[] {
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
+function formatFilterDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, (month || 1) - 1, day || 1);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 export function WorklistPage({
   view,
   dataRevision,
@@ -168,6 +196,8 @@ export function WorklistPage({
   open,
   filters,
   setFilters,
+  teamNames,
+  stepChanges,
 }: {
   view: DischargeView;
   dataRevision: number;
@@ -183,6 +213,10 @@ export function WorklistPage({
   open: (id: string) => void;
   filters: Filters;
   setFilters: (f: Filters) => void;
+  /** Discharge team names for the country, so the Team filter offers only existing teams. */
+  teamNames?: string[];
+  /** Discharges whose steps changed in Dataverse (auto-refresh); `revision` bumps per batch. */
+  stepChanges?: { ids: string[]; revision: number };
 }) {
   const { value: scope } = useScope();
   const columns = view === "delayed" ? delayedWorklistColumns : worklistColumns;
@@ -224,10 +258,10 @@ export function WorklistPage({
     const controller = new AbortController();
     setColumnQueryLoading(true);
     dischargeService
-      .listForColumnFilters(view, columnFilterOData, controller.signal)
+      .listForColumnFilters(view, columnFilterOData, scope, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted)
-          setColumnQueryRows(recordsForScope(result, scope));
+          setColumnQueryRows(result);
       })
       .catch((reason) => {
         if (!controller.signal.aborted) {
@@ -252,6 +286,12 @@ export function WorklistPage({
   const defaultVisible =
     view === "delayed" ? sortDelayedPatients(filteredRows) : filteredRows;
   const visible = applyManualColumnSort(defaultVisible, manualSort);
+  const emptyMessage =
+    view === "delayed"
+      ? "No clinical discharge delays found."
+      : filters.team
+        ? "Nothing pending for this team."
+        : "No active discharge cases found.";
   const displayLoading = loading;
   const displayError = error;
   const [page, setPage] = useState(1);
@@ -262,6 +302,23 @@ export function WorklistPage({
   const [steps, setSteps] = useState<Record<string, Activity[]>>({});
   const [stepErrors, setStepErrors] = useState<Record<string, unknown>>({});
   const cache = useRef(new Map<string, Promise<Activity[]>>());
+
+  // Hand the patient page the row and steps already on screen, so it opens without waiting for
+  // Dataverse (it still re-checks them in the background). An earlier, newer visit is kept.
+  const openPatient = (id: string) => {
+    const row = rows.find((r) => r.crad2_patientdischargeid === id);
+    const activities = steps[id];
+    const key = patientSnapshotKey(id);
+    const earlier = cachedResource<WorkflowSnapshot>(key);
+    if (
+      row &&
+      activities &&
+      (!earlier ||
+        String(row.modifiedon || "") >= String(earlier.parent.modifiedon || ""))
+    )
+      primeResource<WorkflowSnapshot>(key, { parent: row, activities });
+    open(id);
+  };
 
   const worklistRef = useRef<HTMLDivElement>(null);
   const topScrollRef = useRef<HTMLDivElement>(null);
@@ -385,6 +442,36 @@ export function WorklistPage({
     currentPage,
   ]);
 
+  // Re-read steps that may have changed: shown rows and open step panels now; any other row
+  // gets fresh steps when it is next shown (its cached request is dropped).
+  const refreshSteps = (ids: Iterable<string>) => {
+    const shown = new Set([
+      ...pagedRows.map((r) => r.crad2_patientdischargeid),
+      ...expanded,
+    ]);
+    for (const id of ids) {
+      cache.current.delete(id);
+      if (!shown.has(id)) continue;
+      getSteps(id)
+        .then((a) => setSteps((s) => ({ ...s, [id]: a })))
+        .catch((e) => console.error("Step refresh failed", e));
+    }
+  };
+
+  // Auto-refresh found steps changed in Dataverse for these discharges.
+  useEffect(() => {
+    if (stepChanges?.revision) refreshSteps(stepChanges.ids);
+  }, [stepChanges?.revision]);
+
+  // Header Refresh (or returning after a save): no cached step may survive it.
+  const firstDataRevision = useRef(dataRevision);
+  useEffect(() => {
+    if (dataRevision === firstDataRevision.current) return;
+    const ids = [...cache.current.keys()];
+    cache.current.clear();
+    refreshSteps(ids);
+  }, [dataRevision]);
+
   function cellValue(
     row: Patient,
     display: Record<string, string>,
@@ -475,13 +562,78 @@ export function WorklistPage({
     if (columnFilterOData) setColumnQueryRevision((value) => value + 1);
   }
 
+  // Everything that currently narrows this view, so it can be shown and removed.
+  const dateFilter = view === "delayed" ? filters.dateFrom : filters.dischargeDate;
+  const filterChips: ActiveFilterChip[] = [
+    filters.search.trim() && {
+      key: "search",
+      label: "Search",
+      value: `“${filters.search.trim()}”`,
+      remove: () => setFilters({ ...filters, search: "" }),
+    },
+    filters.businessUnit && {
+      key: "businessUnit",
+      label: "Business Unit",
+      value: egyptBusinessUnitFromEntityId(filters.businessUnit),
+      remove: () => setFilters({ ...filters, businessUnit: "" }),
+    },
+    filters.team && {
+      key: "team",
+      label: "Team",
+      value: teamView(filters.team)?.label || filters.team,
+      remove: () => setFilters({ ...filters, team: "" }),
+    },
+    filters.status && {
+      key: "status",
+      label: "Status",
+      value:
+        choiceOptions(tables.patient, "crad2_status")[filters.status] ||
+        filters.status,
+      remove: () => setFilters({ ...filters, status: "" }),
+    },
+    dateFilter && {
+      key: "date",
+      label: view === "delayed" ? "Physician Discharge Date" : "Discharge Date",
+      value: formatFilterDate(dateFilter),
+      remove: () =>
+        setFilters(
+          view === "delayed"
+            ? { ...filters, dateFrom: "", dateTo: "" }
+            : { ...filters, dischargeDate: "" },
+        ),
+    },
+    ...Object.entries(columnFilters).map(([key, filter]) => {
+      const definition = columnControlDefinitions[key];
+      return {
+        key: `column-${key}`,
+        label: definition?.label || key,
+        value: definition ? describeColumnFilter(definition, filter) : "",
+        remove: () => clearColumnFilter(key),
+      };
+    }),
+  ].filter((chip): chip is ActiveFilterChip => Boolean(chip));
+
+  function clearAllFilters() {
+    setFilters({
+      ...filters,
+      search: "",
+      status: "",
+      dischargeDate: "",
+      businessUnit: "",
+      team: "",
+      unit: "",
+      dischargeType: "",
+      dateFrom: "",
+      dateTo: "",
+    });
+    setColumnFiltersByView((current) => ({ ...current, [view]: {} }));
+    setOpenColumnMenu(null);
+  }
+
   return (
     <section className="tab-panel">
       {canViewDelayed && (
-        <div
-          className="worklist-view-switch"
-          aria-label="Patient discharge view"
-        >
+        <div className="worklist-view-switch" aria-label="Patient discharge view">
           <button
             type="button"
             className={view === "all" ? "active" : ""}
@@ -510,10 +662,19 @@ export function WorklistPage({
       <FilterBar
         filters={filters}
         change={setFilters}
-        refresh={refreshView}
         rows={rows}
         view={view}
+        teamNames={teamNames}
+        activeCount={filterChips.length}
+        onClear={clearAllFilters}
       />
+      {!displayLoading && !displayError && (
+        <ActiveFilters
+          chips={filterChips}
+          shown={visible.length}
+          total={rows.length}
+        />
+      )}
       {backgroundLoading && (
         <div className="background-load-status">
           {statusMessage || "Loading earlier records in background..."}
@@ -576,9 +737,7 @@ export function WorklistPage({
             >
               {!visible.length && !Object.keys(columnFilters).length ? (
                 <div className="empty-state">
-                  {view === "delayed"
-                    ? "No clinical discharge delays found."
-                    : "No active discharge cases found."}
+                  {emptyMessage}
                 </div>
               ) : (
                 <table>
@@ -627,7 +786,7 @@ export function WorklistPage({
                       <tr>
                         <td colSpan={columns.length + 1}>
                           <div className="empty-state">
-                            No records match the active column filters.
+                            No records match the applied filters.
                           </div>
                         </td>
                       </tr>
@@ -656,7 +815,7 @@ export function WorklistPage({
                                 ? "delayed"
                                 : ""
                             }
-                            onClick={() => open(id)}
+                            onClick={() => openPatient(id)}
                           >
                             <td className="expand-cell">
                               <button
@@ -710,7 +869,7 @@ export function WorklistPage({
                                       className="patient-link name"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        open(id);
+                                        openPatient(id);
                                       }}
                                     >
                                       {p.patientName || "-"}
@@ -741,7 +900,7 @@ export function WorklistPage({
                                     <ActivityTimeline
                                       activities={steps[id]}
                                       compact
-                                      onOpen={() => open(id)}
+                                      onOpen={() => openPatient(id)}
                                     />
                                   ) : (
                                     <LoadingState message="Loading steps..." />
@@ -763,9 +922,7 @@ export function WorklistPage({
           <div className="worklist-mobile-cards">
             {!visible.length ? (
               <div className="empty-state">
-                {view === "delayed"
-                  ? "No clinical discharge delays found."
-                  : "No active discharge cases found."}
+                {emptyMessage}
               </div>
             ) : (
               pagedRows.map((r) => {
@@ -800,7 +957,7 @@ export function WorklistPage({
                     className={`mobile-patient-card ${
                       view === "delayed" || truthy(p.delayed) ? "delayed" : ""
                     }`}
-                    onClick={() => open(id)}
+                    onClick={() => openPatient(id)}
                   >
                     <div className="mobile-card-header">
                       <div className="mobile-patient-info">
@@ -918,7 +1075,7 @@ export function WorklistPage({
                       <button
                         type="button"
                         className="btn-mobile-details"
-                        onClick={() => open(id)}
+                        onClick={() => openPatient(id)}
                       >
                         Open Full Record →
                       </button>
@@ -947,7 +1104,7 @@ export function WorklistPage({
                           <ActivityTimeline
                             activities={steps[id]}
                             compact
-                            onOpen={() => open(id)}
+                            onOpen={() => openPatient(id)}
                           />
                         ) : (
                           <LoadingState message="Loading steps..." />

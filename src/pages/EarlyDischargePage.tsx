@@ -43,6 +43,7 @@ export function EarlyDischargePage({
   const resource = useResource(
     () => (scope ? earlyDischargeService.list(scope) : Promise.resolve([])),
     [revision, scope],
+    { cacheKey: `early-list:${scope}` },
   );
   const [page, setPage] = useState(1);
 
@@ -78,7 +79,7 @@ export function EarlyDischargePage({
           </button>
         </div>
       </div>
-      {resource.loading ? (
+      {resource.loading && !resource.data ? (
         <LoadingState message="Loading early discharge drafts..." />
       ) : resource.error ? (
         <ErrorState error={resource.error} retry={resource.refresh} />

@@ -63,6 +63,37 @@ const operators = {
   ],
 } as const;
 
+/** Short plain-language summary of an applied column filter, e.g. "Pending, In Progress". */
+export function describeColumnFilter(
+  definition: ColumnControlDefinition,
+  filter: ColumnFilter,
+) {
+  if (definition.type === "choice") {
+    const labels = (filter.values || []).map(
+      (value) =>
+        definition.choices?.find((choice) => choice.value === value)?.label ||
+        value,
+    );
+    return labels.length > 2
+      ? `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`
+      : labels.join(", ");
+  }
+  if (definition.type === "boolean" && filter.operator === "equals")
+    return filter.value === "true" ? "Yes" : "No";
+  const list = operators[
+    definition.type === "datetime" || definition.type === "number"
+      ? definition.type
+      : "text"
+  ] as readonly (readonly [string, string])[];
+  const label =
+    list.find(([operator]) => operator === filter.operator)?.[1] ||
+    filter.operator;
+  if (/ X /.test(label)) return label.replace("X", filter.value || "");
+  return filter.value && needsTextValue(filter)
+    ? `${label} ${filter.value}`
+    : label;
+}
+
 function defaultFilter(definition: ColumnControlDefinition): ColumnFilter {
   if (definition.type === "choice") return { operator: "equals", values: [] };
   if (definition.type === "boolean")

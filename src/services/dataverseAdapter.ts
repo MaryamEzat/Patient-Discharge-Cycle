@@ -198,16 +198,20 @@ export async function uploadFileOrg(
   orgUrl = TARGET_DATAVERSE_ORG_URL,
 ): Promise<IOperationResult<void>> {
   const eset = resolveEntitySet(entityName);
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  // The SDK turns this base64 text back into raw bytes for the connector's binary body.
+  const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
+  // In 32 KB slices: one character at a time is very slow for multi-MB files.
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   const base64 = btoa(binary);
 
+  // No content-type header of our own: the SDK already sends the binary body with
+  // "Content-Type: application/octet-stream". Passing one too made the request carry two values
+  // ("image/png, application/octet-stream"), which Dataverse rejects (ODataContentTypeException).
+  // The SDK leaves header parameters that are undefined out of the request.
   return MicrosoftDataverseService.UpdateEntityFileImageFieldContentWithOrganization(
-    file.type || "application/octet-stream",
+    undefined as unknown as string,
     orgUrl,
     eset,
     recordId,

@@ -10,9 +10,20 @@ export interface DelayedDischargesResult {
   refresh: () => void;
 }
 
-export function useDelayedDischarges(
+type Loader = (
+  signal: AbortSignal,
+  onProgress: (loaded: number) => void,
+) => Promise<Patient[]>;
+
+/**
+ * Loads a server-side discharge view while it is shown, re-querying each time it is shown again
+ * (so time-based state stays current) and keeping the old rows visible during a refresh.
+ */
+function useServerDischargeView(
   enabled: boolean,
   cacheKey: string | null,
+  loader: Loader,
+  label: string,
 ): DelayedDischargesResult {
   const [rows, setRows] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(false);
@@ -22,6 +33,8 @@ export function useDelayedDischarges(
   const controllerRef = useRef<AbortController | null>(null);
   const loadedCacheKeyRef = useRef<string | null>(null);
   const hasRowsRef = useRef(false);
+  const loaderRef = useRef(loader);
+  loaderRef.current = loader;
 
   const load = useCallback(
     (force = false) => {
@@ -34,11 +47,11 @@ export function useDelayedDischarges(
       setLoading(!preserveRows);
       setRefreshing(preserveRows);
       setError(null);
-      setStatusMessage("Loading clinical discharge delays...");
-      dischargeService
-        .listDelayedEgypt(controller.signal, (loaded) =>
+      setStatusMessage(`Loading ${label}...`);
+      loaderRef
+        .current(controller.signal, (loaded) =>
           setStatusMessage(
-            `Loading clinical discharge delays... ${loaded.toLocaleString()} records retrieved.`,
+            `Loading ${label}... ${loaded.toLocaleString()} records retrieved.`,
           ),
         )
         .then((result) => {
@@ -50,7 +63,7 @@ export function useDelayedDischarges(
         })
         .catch((reason) => {
           if (!controller.signal.aborted) {
-            console.error("Failed loading clinical discharge delays", reason);
+            console.error(`Failed loading ${label}`, reason);
             if (!preserveRows) setError(reason);
           }
         })
@@ -62,11 +75,10 @@ export function useDelayedDischarges(
           }
         });
     },
-    [cacheKey, enabled],
+    [cacheKey, enabled, label],
   );
 
   useEffect(() => {
-    // Re-query each time the view is shown so delay state reflects the current time.
     load(loadedCacheKeyRef.current === cacheKey);
     return () => controllerRef.current?.abort();
   }, [load]);
@@ -74,4 +86,16 @@ export function useDelayedDischarges(
   const refresh = useCallback(() => load(true), [load]);
 
   return { rows, loading, refreshing, statusMessage, error, refresh };
+}
+
+export function useDelayedDischarges(
+  enabled: boolean,
+  cacheKey: string | null,
+): DelayedDischargesResult {
+  return useServerDischargeView(
+    enabled,
+    cacheKey,
+    (signal, onProgress) => dischargeService.listDelayedEgypt(signal, onProgress),
+    "clinical discharge delays",
+  );
 }

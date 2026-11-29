@@ -18,6 +18,8 @@ export async function allPages<T>(
   options: IGetAllOptions = {},
   signal?: AbortSignal,
   onProgress?: (loaded: number) => void,
+  /** Called with each page as it arrives, so callers can show rows before the last page. */
+  onPage?: (rows: T[]) => void,
 ): Promise<T[]> {
   const rows: T[] = [];
   const seen = new Set<string>();
@@ -37,6 +39,7 @@ export async function allPages<T>(
       );
     rows.push(...data);
     signal?.throwIfAborted();
+    onPage?.(data);
     onProgress?.(rows.length);
     skipToken = page.skipToken;
     if (skipToken && seen.has(skipToken))

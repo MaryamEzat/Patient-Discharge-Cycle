@@ -13,6 +13,8 @@ import { getEarlyPatientDisplayData } from "../presentation/reference";
 import { displayValue } from "../presentation/format";
 import { MicrosoftDataverseService } from "../generated/services/MicrosoftDataverseService";
 import { TARGET_DATAVERSE_ORG_URL } from "./dataverseAdapter";
+import { listStepChangesSince } from "./activityService";
+import { dischargeService } from "./dischargeService";
 
 const id = "11111111-1111-1111-1111-111111111111",
   patientId = "22222222-2222-2222-2222-222222222222";
@@ -420,5 +422,67 @@ describe("AHJ inpatient search", () => {
     const filter = String(list.mock.calls[0][7]);
     expect(filter).toContain("and_entityid eq '102'");
     expect(filter).toContain("contains(and_name,'2367177')");
+  });
+});
+
+describe("auto-refresh queries", () => {
+  it("asks only for steps changed since the last check and reports each discharge once", async () => {
+    const list = vi
+      .spyOn(MicrosoftDataverseService, "ListRecordsWithOrganization")
+      .mockResolvedValue({
+        success: true,
+        data: {
+          value: [
+            { _crad2_discharge_value: "a", modifiedon: "2026-11-25T12:00:05Z" },
+            { _crad2_discharge_value: "a", modifiedon: "2026-11-25T12:00:09Z" },
+            { _crad2_discharge_value: "b", modifiedon: "2026-11-25T12:00:07Z" },
+          ],
+        } as never,
+      });
+    const changes = await listStepChangesSince("2026-11-25T12:00:00Z");
+    expect(changes).toEqual({ dischargeIds: ["a", "b"], latest: "2026-11-25T12:00:09Z" });
+    expect(String(list.mock.calls[0][7])).toBe("modifiedon gt 2026-11-25T12:00:00Z");
+  });
+
+  it("asks only for discharges changed since the last check, in the selected country", async () => {
+    const list = vi
+      .spyOn(MicrosoftDataverseService, "ListRecordsWithOrganization")
+      .mockResolvedValue({ success: true, data: { value: [] } as never });
+    await dischargeService.listChangedSince("2026-11-25T12:00:00Z", "Saudi Arabia");
+    expect(String(list.mock.calls[0][7])).toBe(
+      "(new_entityid eq '102') and (modifiedon gt 2026-11-25T12:00:00Z)",
+    );
+    expect(String(list.mock.calls[0][6])).not.toContain("_and_patientcode_value");
+  });
+});
+
+describe("patient page reads", () => {
+  it("opens a discharge without the slow Patient Code lookup", async () => {
+    const get = vi
+      .spyOn(MicrosoftDataverseService, "GetItemWithOrganization")
+      .mockResolvedValue({ success: true, data: { crad2_patientdischargeid: id } as never });
+    await dischargeService.get(id);
+    const select = String(get.mock.calls[0][7]);
+    expect(select).toContain("crad2_patientname");
+    expect(select).not.toContain("_and_patientcode_value");
+  });
+
+  it("loads Patient Code on its own and returns only its value and annotations", async () => {
+    const get = vi
+      .spyOn(MicrosoftDataverseService, "GetItemWithOrganization")
+      .mockResolvedValue({
+        success: true,
+        data: {
+          "@odata.etag": 'W/"1"',
+          crad2_patientdischargeid: id,
+          _and_patientcode_value: patientId,
+          "_and_patientcode_value@OData.Community.Display.V1.FormattedValue": "2367355",
+        } as never,
+      });
+    expect(await dischargeService.getPatientCode(id)).toEqual({
+      _and_patientcode_value: patientId,
+      "_and_patientcode_value@OData.Community.Display.V1.FormattedValue": "2367355",
+    });
+    expect(String(get.mock.calls[0][7])).toBe("_and_patientcode_value");
   });
 });

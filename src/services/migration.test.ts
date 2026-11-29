@@ -3,6 +3,7 @@ import { allPages, unwrap } from "./data";
 import {
   activityBusinessRules,
   activitySequence,
+  currentActivity,
   buildActivityPayload,
   HOME_MEDICATION_DISPENSING_YES,
   type Activity,
@@ -210,20 +211,30 @@ describe("activity business validation", () => {
     );
     expect(p).not.toHaveProperty("new_dischargeinstructionsss");
   });
-  it("defaults only blank physical confirmations when forwarding", () => {
-    const a = {
-      ...activity("Physical Discharge"),
-      and_didyoureceivethedischargesummary: 0 as const,
-    };
-    const p = buildActivityPayload(a, {
-      ...input(),
-      action: "2",
-      team: { id: other, name: "Team" },
+  it("requires the physical confirmations for every action, like the model-driven form", () => {
+    const fields = [
+      "and_didyoureceivethedischargesummary",
+      "and_didyoureceiveyourhomemedications",
+      "and_doyouhaveafollowupappointment",
+    ];
+    const forward = { ...input(), action: "2", team: { id: other, name: "Team" } };
+    for (const action of [forward, { ...input(), action: "100000000" }])
+      expect(() =>
+        buildActivityPayload(activity("Physical Discharge"), action),
+      ).toThrow("confirmations");
+    const p = buildActivityPayload(activity("Physical Discharge"), {
+      ...forward,
+      physical: Object.fromEntries(fields.map((f, i) => [f, String(i)])),
     });
-    expect(p.and_didyoureceivethedischargesummary).toBeUndefined();
-    expect(p.and_didyoureceiveyourhomemedications).toBe(2);
+    expect(p.and_didyoureceivethedischargesummary).toBe(0);
+    expect(p.and_didyoureceiveyourhomemedications).toBe(1);
+    expect(p.and_doyouhaveafollowupappointment).toBe(2);
     expect(p["crad2_ForwardToTeam@odata.bind"]).toBe(`/teams(${other})`);
     expect(p.crad2_actiondate).toBeUndefined();
+    // Other steps never get the questions.
+    expect(
+      buildActivityPayload(activity("Back From AHJ-Front Office To AHJ-Nursing"), forward),
+    ).not.toHaveProperty("and_didyoureceivethedischargesummary");
   });
 });
 describe("Home Medication workflow sequencing", () => {
@@ -301,6 +312,51 @@ describe("Home Medication workflow sequencing", () => {
     expect(activitySequence([request, financial], false, false).current).toBe(
       financial,
     );
+  });
+});
+describe("Forward To Team sequencing", () => {
+  const ids = {
+    physical: "44444444-4444-4444-4444-444444444444",
+    forward: "55555555-5555-5555-5555-555555555555",
+    back: "66666666-6666-6666-6666-666666666666",
+  };
+  const cleared = (subject: string, id: string) =>
+    ({ ...activity(subject), crad2_dischargeactivityid: id, crad2_status: 408520000 }) as Activity;
+  const forwarded = {
+    ...activity("Physical Discharge"),
+    crad2_dischargeactivityid: ids.physical,
+    crad2_status: 2,
+  } as Activity;
+  const forwardStep = {
+    ...activity("Forward from AHJ-Nursing to AHJ-Front Office"),
+    crad2_dischargeactivityid: ids.forward,
+    crad2_status: 100000000,
+    _crad2_previousactivity_value: ids.physical,
+  } as Activity;
+
+  it("moves to the forward step instead of reopening the forwarded step", () => {
+    const rows = [cleared("Financial Discharge", other), forwarded, forwardStep];
+    expect(activitySequence(rows, false, false).current).toBe(forwardStep);
+    expect(currentActivity(rows)).toBe(forwardStep);
+  });
+
+  it("waits for the workflow instead of offering the forwarded step again", () => {
+    const state = activitySequence([cleared("Financial Discharge", other), forwarded], false, false);
+    expect(state.current).toBeUndefined();
+    expect(state.waitingForForward).toBe(forwarded);
+  });
+
+  it("continues with the Back From step and never returns to the forwarded step", () => {
+    const back = {
+      ...activity("Back From AHJ-Front Office To AHJ-Nursing"),
+      crad2_dischargeactivityid: ids.back,
+      crad2_status: 100000000,
+      _crad2_previousactivity_value: ids.forward,
+    } as Activity;
+    const rows = [forwarded, { ...forwardStep, crad2_status: 408520000 } as Activity, back];
+    expect(activitySequence(rows, false, false).current).toBe(back);
+    const done = [forwarded, { ...forwardStep, crad2_status: 408520000 } as Activity, { ...back, crad2_status: 408520000 } as Activity];
+    expect(activitySequence(done, false, false).current?.crad2_dischargeactivityid).toBe(ids.back);
   });
 });
 describe("generated schema and labels", () => {

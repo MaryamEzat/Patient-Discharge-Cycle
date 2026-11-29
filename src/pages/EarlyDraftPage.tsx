@@ -1,6 +1,7 @@
 import { ResponsiveSelect } from "../components/ResponsiveSelect";
 import { useEffect, useState } from "react";
 import {
+  earlyDraftKey,
   earlyDischargeService,
   earlyDraftBusinessUnit,
   isSubmitted,
@@ -21,6 +22,7 @@ import {
 } from "../presentation/reference";
 import { tables } from "../config/schema";
 import { LoadingState } from "../components/LoadingState";
+import { InlineSpinner, useToast } from "../components/Toast";
 import { ErrorState, errorMessage } from "../components/ErrorState";
 import { StatusBadge } from "../components/StatusBadge";
 export function EarlyDraftPage({
@@ -35,10 +37,12 @@ export function EarlyDraftPage({
   const draft = useResource(
     () => earlyDischargeService.get(id),
     [id, revision],
+    { cacheKey: earlyDraftKey(id) },
   );
   const patients = useResource(
     () => earlyDischargeService.children(id),
     [id, revision],
+    { cacheKey: `early-children:${id.toLowerCase()}` },
   );
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
@@ -49,6 +53,9 @@ export function EarlyDraftPage({
   const [searchState, setSearchState] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Which action is running, so only its own button shows the spinner.
+  const [pending, setPending] = useState<"" | "add" | "submit">("");
+  const notify = useToast();
   const submitted = !!draft.data && isSubmitted(draft.data);
   const businessUnit = earlyDraftBusinessUnit(draft.data);
   const isAhjDraft = businessUnit === "AHJ";
@@ -113,7 +120,11 @@ export function EarlyDraftPage({
   }, [query, type, submitted, isAhjDraft, isEgyptDraft]);
   async function add() {
     if ((!selected && !selectedVisit) || !draft.data || busy) return;
+    const name = isEgyptDraft
+      ? (selectedVisit && (getIpdVisitDisplayData(selectedVisit).patientName || selectedVisit.ipd_name)) || "The patient"
+      : selected?.and_patientname || selected?.and_name || "The patient";
     setBusy(true);
+    setPending("add");
     setMessage("");
     let created = false;
     try {
@@ -131,35 +142,40 @@ export function EarlyDraftPage({
       const rows = await earlyDischargeService.children(id);
       patients.setData(rows);
       draft.refresh();
-      setMessage(
-        isEgyptDraft
-          ? "The IPD visit was added to this Early Discharge draft."
-          : "The inpatient row was added to this Early Discharge draft.",
-      );
+      notify({
+        kind: "success",
+        title: "Patient added",
+        message: `${name} was added to this Early Discharge draft.`,
+      });
     } catch (e) {
       console.error("Draft add failed", e);
-      setMessage(
-        created
-          ? "Patient added, but the list or count could not be refreshed. Refresh before adding again."
-          : errorMessage(e),
-      );
-      if (created) patients.refresh();
+      if (created) {
+        setMessage(
+          "Patient added, but the list or count could not be refreshed. Refresh before adding again.",
+        );
+        patients.refresh();
+      } else
+        notify({ kind: "error", title: "Patient not added", message: errorMessage(e) });
     } finally {
       setBusy(false);
+      setPending("");
     }
   }
   async function submit() {
     if (busy) return;
     setBusy(true);
+    setPending("submit");
     setMessage("");
     try {
       await earlyDischargeService.submit(id);
+      notify({ kind: "success", title: "Draft submitted" });
       back();
     } catch (e) {
       console.error("Draft submission failed", e);
-      setMessage(errorMessage(e));
+      notify({ kind: "error", title: "Draft not submitted", message: errorMessage(e) });
     } finally {
       setBusy(false);
+      setPending("");
     }
   }
   if (draft.loading && !draft.data)
@@ -256,7 +272,7 @@ export function EarlyDraftPage({
             <span className="meta-badge">
               Draft Rows:{" "}
               <strong>
-                {patients.loading ? "..." : (patients.data?.length ?? 0)}
+                {patients.loading && !patients.data ? "..." : (patients.data?.length ?? 0)}
               </strong>
             </span>
             {submitted && (
@@ -275,7 +291,7 @@ export function EarlyDraftPage({
             ["Business Unit", businessUnit || "Unknown"],
             [
               "Draft Rows",
-              patients.loading ? "..." : String(patients.data?.length ?? 0),
+              patients.loading && !patients.data ? "..." : String(patients.data?.length ?? 0),
             ],
             ["Created", displayDateTime(d, "createdon")],
             ["Submission", displayDateTime(d, "and_submissiondate")],
@@ -290,13 +306,14 @@ export function EarlyDraftPage({
           ))}
           <div className="early-submit-area">
             <button
-              className="btn-submit"
+              className="btn-submit btn-working"
               disabled={
                 submitted || busy || patients.loading || !!patients.error
               }
               onClick={() => void submit()}
             >
-              {busy ? "Please wait..." : "Submit Draft"}
+              {pending === "submit" && <InlineSpinner />}
+              {pending === "submit" ? "Submitting..." : "Submit Draft"}
             </button>
           </div>
         </section>
@@ -429,7 +446,7 @@ export function EarlyDraftPage({
               )}
               <div className="form-actions">
                 <button
-                  className="btn-primary"
+                  className="btn-primary btn-working"
                   disabled={
                     submitted ||
                     busy ||
@@ -440,7 +457,8 @@ export function EarlyDraftPage({
                   }
                   onClick={() => void add()}
                 >
-                  Add Patient
+                  {pending === "add" && <InlineSpinner />}
+                  {pending === "add" ? "Adding patient..." : "Add Patient"}
                 </button>
               </div>
             </div>
@@ -456,7 +474,7 @@ export function EarlyDraftPage({
                 Refresh
               </button>
             </div>
-            {patients.loading ? (
+            {patients.loading && !patients.data ? (
               <LoadingState message="Loading draft rows..." />
             ) : patients.error ? (
               <ErrorState error={patients.error} retry={patients.refresh} />

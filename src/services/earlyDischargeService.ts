@@ -129,6 +129,8 @@ const withPatientCount = (draft: Draft, count: number): Draft => ({
 const isBlankRow = (row: And_earlydischarge_ipdvisitses) =>
   !row._and_patientcode_value && !row._cr301_patientcodeegy_value;
 export const isSubmitted = (draft: Draft) => draft.and_statusnew === 1;
+/** Cache key for a draft page, so the drafts list can seed it with the row the user clicked. */
+export const earlyDraftKey = (id: string) => `early-draft:${id.toLowerCase()}`;
 export const earlyDischargeService = {
   async list(scope: Scope) {
     const drafts = (await allPages((opts) => listRecordsOrg<Draft>(tables.early, opts), {
