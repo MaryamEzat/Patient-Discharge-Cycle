@@ -65,6 +65,16 @@ export function earlyDraftBusinessUnit(
     ? (value as EarlyDraftBusinessUnit)
     : "";
 }
+/** An IPD visit belongs to a draft's hospital when its ipd_bu text equals the draft's BU code. */
+export function ipdVisitMatchesBusinessUnit(
+  visit: IpdVisit,
+  businessUnit: EarlyDraftBusinessUnit | "",
+) {
+  return (
+    !!businessUnit &&
+    (visit.ipd_bu || "").trim().toUpperCase() === businessUnit
+  );
+}
 export function earlyDraftMatchesScope(draft: Draft, scope: Scope) {
   const businessUnit = earlyDraftBusinessUnit(draft);
   return scope === "Saudi Arabia"
@@ -221,7 +231,12 @@ export const earlyDischargeService = {
       })),
     );
   },
-  async searchEgyptVisits(query: string) {
+  /** Searches active IPD visits of the draft's hospital only (ipd_bu = the draft's BU code). */
+  async searchEgyptVisits(query: string, businessUnit: EarlyDraftBusinessUnit | "") {
+    if (!EGYPT_DRAFT_BUSINESS_UNITS.has(businessUnit as EarlyDraftBusinessUnit))
+      throw new OperationalError(
+        "This Early Discharge draft has no Egypt business unit to search IPD visits for.",
+      );
     const fields = selectFields(tables.ipdVisit, [
       CONFIG.ipdVisitFields.name,
       CONFIG.ipdVisitFields.patientCode,
@@ -229,10 +244,11 @@ export const earlyDischargeService = {
     const match = fields
       .map((f) => `contains(${f},'${escapeOData(query)}')`)
       .join(" or ");
+    const buFilter = `${CONFIG.ipdVisitFields.businessUnit} eq '${escapeOData(businessUnit)}'`;
     const search = (filter: string) =>
       listRecordsOrg<IpdVisit>(tables.ipdVisit, {
         select: visitSelect,
-        filter: `statecode eq 0 and (${filter})`,
+        filter: `statecode eq 0 and ${buFilter} and (${filter})`,
         orderBy: [`${CONFIG.ipdVisitFields.name} asc`],
         top: 25,
       }).then((r) => unwrap(r, "Searching IPD visits"));
@@ -266,12 +282,17 @@ export const earlyDischargeService = {
     if (!["1", "2"].includes(type))
       throw new OperationalError("Select Early or Planned first.");
     const currentDraft = await this.get(draft.and_earlydischargeid);
-    if (!EGYPT_DRAFT_BUSINESS_UNITS.has(earlyDraftBusinessUnit(currentDraft) as EarlyDraftBusinessUnit))
+    const businessUnit = earlyDraftBusinessUnit(currentDraft);
+    if (!EGYPT_DRAFT_BUSINESS_UNITS.has(businessUnit as EarlyDraftBusinessUnit))
       throw new OperationalError(
         "The Egypt IPD Visit lookup cannot be used for this Early Discharge draft.",
       );
     if (isSubmitted(currentDraft))
       throw new OperationalError("This draft has already been submitted.");
+    if (!ipdVisitMatchesBusinessUnit(visit, businessUnit))
+      throw new OperationalError(
+        `This IPD visit does not belong to ${businessUnit}, the business unit of this draft.`,
+      );
     const draftFilter = `_and_earlydischarge_value eq ${guid(draft.and_earlydischargeid)}`;
     const rowSelect = [
       "and_earlydischarge_ipdvisitsid",

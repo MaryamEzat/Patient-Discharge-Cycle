@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  activityDisplayName,
   currentActivity,
   isForwardedActivity,
   previousActivityLabel,
@@ -94,7 +95,7 @@ export function ActivityTimeline({
               key={a.crad2_dischargeactivityid}
               role={onOpen ? "button" : undefined}
               tabIndex={onOpen ? 0 : undefined}
-              aria-label={onOpen ? `Open patient record from ${a.crad2_subject}` : undefined}
+              aria-label={onOpen ? `Open patient record from ${activityDisplayName(a, activities)}` : undefined}
               onClick={onOpen}
               onKeyDown={(event) => {
                 if (onOpen && (event.key === "Enter" || event.key === " ")) {
@@ -105,7 +106,7 @@ export function ActivityTimeline({
             >
               <div className="step-index">{i + 1}</div>
               <div>
-                <div className="step-main-title">{a.crad2_subject}</div>
+                <div className="step-main-title">{activityDisplayName(a, activities)}</div>
                 <div className="step-main-sub">
                   {displayValue(a, "_ownerid_value")}
                 </div>
@@ -154,7 +155,7 @@ export function ActivityTimeline({
             className={`timeline-node node-${a.crad2_status === 408520000 ? "completed" : a === current ? "current" : truthy(a.and_isdelayed) ? "delayed" : "pending"}`}
           >
             <div className="node-dot" />
-            <div className="timeline-title">{a.crad2_subject}</div>
+            <div className="timeline-title">{activityDisplayName(a, activities)}</div>
             <div className="timeline-meta">
               {activityStageLabel(a)} | {displayValue(a, "_ownerid_value")}
             </div>

@@ -75,6 +75,7 @@ export function ActivityPanel({
   physicalDelayReasonRequired = false,
   isEgyptPatient,
   previousLabel,
+  title,
 }: {
   activity: Activity;
   onSave: (input: ActivityInput) => Promise<void>;
@@ -86,6 +87,8 @@ export function ActivityPanel({
   isEgyptPatient?: boolean;
   /** Shown when the step has no Previous Activity recorded (the step before it). */
   previousLabel?: string;
+  /** Name shown for the step (a forward step leads with the step being forwarded). */
+  title?: string;
 }) {
   const notify = useToast();
   const rules = activityRules(activity);
@@ -206,7 +209,7 @@ export function ActivityPanel({
       >
         <div>
           <div className="panel-label">Activity Update</div>
-          <div className="activity-title">{activity.crad2_subject}</div>
+          <div className="activity-title">{title || activity.crad2_subject}</div>
         </div>
         {missing.length > 0 && (
           <div className="form-error-summary" role="alert">
@@ -218,7 +221,7 @@ export function ActivityPanel({
             <input
               aria-label="Subject"
               disabled
-              value={activity.crad2_subject}
+              value={title || activity.crad2_subject}
             />
           </Field>
           {rules.initiation && (

@@ -180,6 +180,8 @@ export const CONFIG = {
     physician: "ipd_doctorname",
     specialty: "ipd_mainspecialty",
     patient: "ipd_patient",
+    // Text hospital code (ASH, SMH, AMH) matching the draft's cr301_businessunit name.
+    businessUnit: "ipd_bu",
   },
   // ipd_visit shows the patient name as a related column; the Web API serves it from ipd_patient.
   ipdPatientFields: {

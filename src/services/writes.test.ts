@@ -196,6 +196,7 @@ describe("early discharge writes", () => {
       ipd_visitid: visitId,
       ipd_name: "1234",
       ipd_patientcode: "00002768",
+      ipd_bu: "ASH",
     } as IpdVisit;
     const mockGet = (rowsById: Record<string, object>, parent: Draft = egyptDraft) =>
       vi.spyOn(MicrosoftDataverseService, "GetItemWithOrganization").mockImplementation(
@@ -268,6 +269,21 @@ describe("early discharge writes", () => {
         "already added",
       );
       expect(update).not.toHaveBeenCalled();
+    });
+
+    it("rejects an IPD visit from another business unit before writing", async () => {
+      mockRows([{ and_earlydischarge_ipdvisitsid: blankId }]);
+      mockGet({});
+      const update = vi.spyOn(MicrosoftDataverseService, "UpdateRecordWithOrganization");
+      const create = vi.spyOn(MicrosoftDataverseService, "CreateRecordWithOrganization");
+      await expect(
+        earlyDischargeService.addEgypt(egyptDraft, { ...visit, ipd_bu: "SMH" }, "1"),
+      ).rejects.toThrow("does not belong to ASH");
+      await expect(
+        earlyDischargeService.addEgypt(egyptDraft, { ...visit, ipd_bu: undefined }, "1"),
+      ).rejects.toThrow("does not belong to ASH");
+      expect(update).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
     });
 
     it("rejects AHJ and submitted drafts before writing", async () => {
@@ -354,7 +370,7 @@ describe("early discharge writes", () => {
       expect(getEarlyPatientDisplayData(row).patientName).toBe("Mona Adel");
     });
 
-    it("searches IPD visits by visit, patient code and patient name without a BU filter", async () => {
+    it("searches only the draft's business unit IPD visits by visit, patient code and patient name", async () => {
       const ipdPatientId = "88888888-8888-8888-8888-888888888888";
       const linkedVisit = { ...visit, ipd_visitid: buId, _ipd_patient_value: ipdPatientId };
       const list = vi
@@ -369,15 +385,30 @@ describe("early discharge writes", () => {
                 : [visit];
           return { success: true, data: { value } };
         }) as never);
-      const results = await earlyDischargeService.searchEgyptVisits("Mona");
+      const results = await earlyDischargeService.searchEgyptVisits("Mona", "ASH");
       const filters = list.mock.calls.map((c) => `${c[1]}: ${c[7]}`);
       expect(filters).toContain(
-        "ipd_visits: statecode eq 0 and (contains(ipd_name,'Mona') or contains(ipd_patientcode,'Mona'))",
+        "ipd_visits: statecode eq 0 and ipd_bu eq 'ASH' and (contains(ipd_name,'Mona') or contains(ipd_patientcode,'Mona'))",
       );
       expect(filters).toContain("ipd_patients: contains(ipd_patientname,'Mona')");
-      expect(filters).toContain(`ipd_visits: statecode eq 0 and (_ipd_patient_value eq ${ipdPatientId})`);
+      expect(filters).toContain(
+        `ipd_visits: statecode eq 0 and ipd_bu eq 'ASH' and (_ipd_patient_value eq ${ipdPatientId})`,
+      );
       expect(results.map((v) => v.ipd_visitid)).toEqual([visitId, buId]);
       expect(results[1].__patient?.ipd_patientname).toBe("Mona Adel");
+      // ipd_bu is read so the add step can re-check the visit's hospital.
+      expect(String(list.mock.calls.find((c) => c[1] === "ipd_visits")?.[6])).toContain("ipd_bu");
+    });
+
+    it("does not search IPD visits for a draft without an Egypt business unit", async () => {
+      const list = vi.spyOn(MicrosoftDataverseService, "ListRecordsWithOrganization");
+      await expect(earlyDischargeService.searchEgyptVisits("Mona", "")).rejects.toThrow(
+        "no Egypt business unit",
+      );
+      await expect(earlyDischargeService.searchEgyptVisits("Mona", "AHJ")).rejects.toThrow(
+        "no Egypt business unit",
+      );
+      expect(list).not.toHaveBeenCalled();
     });
   });
 

@@ -86,7 +86,7 @@ export function EarlyDraftPage({
                 return rows.length;
               })
           : earlyDischargeService
-              .searchEgyptVisits(query.trim())
+              .searchEgyptVisits(query.trim(), businessUnit)
               .then((rows) => {
                 if (active) setVisitResults(rows);
                 return rows.length;
@@ -99,7 +99,7 @@ export function EarlyDraftPage({
                   ? ""
                   : isAhjDraft
                     ? "No matching inpatients found."
-                    : "No matching IPD visits found.",
+                    : `No matching IPD visits found for ${businessUnit}.`,
               );
           })
           .catch((e) => {
@@ -117,7 +117,7 @@ export function EarlyDraftPage({
       active = false;
       clearTimeout(t);
     };
-  }, [query, type, submitted, isAhjDraft, isEgyptDraft]);
+  }, [query, type, submitted, isAhjDraft, isEgyptDraft, businessUnit]);
   async function add() {
     if ((!selected && !selectedVisit) || !draft.data || busy) return;
     const name = isEgyptDraft

@@ -13,6 +13,8 @@ import {
   hasHomeMedicationsActivity,
   HOME_MEDICATION_DISPENSING_YES,
   isClearedActivity,
+  activityDisplayName,
+  forwardedStepName,
   previousActivityLabel,
   type ActivityInput,
 } from "../services/activityService";
@@ -160,7 +162,7 @@ export function PatientWorkspacePage({
       notify({
         kind: "success",
         title: "Activity saved",
-        message: `${active.crad2_subject} — ${actionName}`,
+        message: `${activityDisplayName(active, snapshot?.activities)} — ${actionName}`,
       });
     const waitForHomeMedications =
       activityRules(active).initiation &&
@@ -379,6 +381,7 @@ export function PatientWorkspacePage({
         <section className="patient-main">
           <DischargeState
             activity={active ?? sequence.waitingForForward}
+            activities={snapshot.activities}
             waitingForHomeMedications={
               sequence.waitingForHomeMedications
             }
@@ -404,7 +407,7 @@ export function PatientWorkspacePage({
           ) : sequence.waitingForForward ? (
             <div className="activity-form">
               <LoadingState
-                message={`Forwarded to ${displayValue(sequence.waitingForForward, "_crad2_forwardtoteam_value", null, "the selected team")}...`}
+                message={`${forwardedStepName(sequence.waitingForForward, snapshot.activities) ?? sequence.waitingForForward.crad2_subject} forwarded to ${displayValue(sequence.waitingForForward, "_crad2_forwardtoteam_value", null, "the selected team")}...`}
                 subtitle="The workflow is creating the forwarded team's step. This normally takes a few seconds; if it does not appear within 3 minutes, this step opens again so it can be forwarded elsewhere."
               />
             </div>
@@ -423,8 +426,8 @@ export function PatientWorkspacePage({
                 </div>
                 <div className="steps-complete-text">
                   {snapshot.parent.crad2_status === COMPLETED_PATIENT_STATUS
-                    ? `Every discharge step is cleared. Last step: ${active.crad2_subject}.`
-                    : `${active.crad2_subject} was the last step and it is cleared. If the workflow adds another step, it will appear here automatically.`}
+                    ? `Every discharge step is cleared. Last step: ${activityDisplayName(active, snapshot.activities)}.`
+                    : `${activityDisplayName(active, snapshot.activities)} was the last step and it is cleared. If the workflow adds another step, it will appear here automatically.`}
                 </div>
               </div>
             </div>
@@ -433,7 +436,9 @@ export function PatientWorkspacePage({
             {sequence.forwardStuck && (
               <div className="forward-stuck" role="status">
                 <strong>
-                  Forwarded to{" "}
+                  {forwardedStepName(sequence.forwardStuck, snapshot.activities) ??
+                    sequence.forwardStuck.crad2_subject}{" "}
+                  forwarded to{" "}
                   {displayValue(
                     sequence.forwardStuck,
                     "_crad2_forwardtoteam_value",
@@ -458,6 +463,7 @@ export function PatientWorkspacePage({
               physicalDelayReasonRequired={physicalDelayReasonRequired}
               isEgyptPatient={isEgyptPatient}
               previousLabel={previousActivityLabel(active, snapshot.activities)}
+              title={activityDisplayName(active, snapshot.activities)}
             />
             </>
           ) : (

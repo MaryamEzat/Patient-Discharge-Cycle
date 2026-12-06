@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  activityDisplayName,
   activityService,
   activitySequence,
   FORWARD_STEP_WAIT_MS,
+  forwardedStepName,
   missingActivityFields,
   previousActivityLabel,
   readableDataverseError,
@@ -114,6 +116,52 @@ describe("Previous Activity when the workflow left it empty", () => {
   it("leaves the first step and recorded values alone", () => {
     expect(previousActivityLabel(initiation, [initiation, homeMeds])).toBeUndefined();
     expect(previousActivityLabel(returns, [initiation, homeMeds, returns])).toBeUndefined();
+  });
+});
+
+describe("forward steps show the step being forwarded (code app only)", () => {
+  // Shapes as the workflow writes them in aemara.
+  const roomCleaning = step("Room Cleaning 🧼", { crad2_dischargeactivityid: "rc", crad2_status: 2 });
+  const first = step("Forward from AHJ-House Keeping to AHJ-Outpatient Pharmacy ➡️", {
+    crad2_dischargeactivityid: "f1",
+    crad2_status: 2,
+    _crad2_previousactivity_value: "RC",
+  });
+  const second = step("Forward from AHJ-Outpatient Pharmacy to AHBS ➡️", {
+    crad2_dischargeactivityid: "f2",
+    _crad2_previousactivity_value: "f1",
+  });
+  const rows = [roomCleaning, first, second];
+
+  it("leads with the forwarded step's name", () => {
+    expect(activityDisplayName(first, rows)).toBe(
+      "Room Cleaning 🧼 — Forward from AHJ-House Keeping to AHJ-Outpatient Pharmacy ➡️",
+    );
+  });
+
+  it("follows a step forwarded twice back to the original step", () => {
+    expect(forwardedStepName(second, rows)).toBe("Room Cleaning 🧼");
+  });
+
+  it("uses the Previous Activity name when that step is not loaded", () => {
+    const alone = step("Forward from AHJ-Nursing to AHJ-Front Office ➡️", {
+      _crad2_previousactivity_value: "pd",
+      "_crad2_previousactivity_value@OData.Community.Display.V1.FormattedValue": "Physical Discharge 🛏️",
+    } as Partial<Activity>);
+    expect(activityDisplayName(alone, [alone])).toBe(
+      "Physical Discharge 🛏️ — Forward from AHJ-Nursing to AHJ-Front Office ➡️",
+    );
+  });
+
+  it("leaves other steps, and forwards it cannot trace, as they are", () => {
+    expect(activityDisplayName(roomCleaning, rows)).toBe("Room Cleaning 🧼");
+    const untraced = step("Forward from A to B ➡️");
+    expect(activityDisplayName(untraced, [untraced])).toBe("Forward from A to B ➡️");
+  });
+
+  it("does not change the record's subject", () => {
+    activityDisplayName(first, rows);
+    expect(first.crad2_subject).toBe("Forward from AHJ-House Keeping to AHJ-Outpatient Pharmacy ➡️");
   });
 });
 

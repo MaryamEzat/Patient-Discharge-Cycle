@@ -14,6 +14,7 @@ import {
   sortDelayedPatients,
 } from "../services/dischargeService";
 import {
+  activityDisplayName,
   activityService,
   activitySequence,
   type Activity,
@@ -484,7 +485,12 @@ export function WorklistPage({
       if (!activitiesLoaded) return "Loading...";
       if (waitingForHomeMedications)
         return "Home Medications Preparation - Loading...";
-      return current?.crad2_subject || display.currentStep || "-";
+      return (
+        (current &&
+          activityDisplayName(current, steps[row.crad2_patientdischargeid])) ||
+        display.currentStep ||
+        "-"
+      );
     }
     if (key === "egyptBusinessUnit")
       return egyptBusinessUnitFromEntityId(row.new_entityid) || "-";

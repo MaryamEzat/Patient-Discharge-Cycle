@@ -1,4 +1,4 @@
-import type { Activity } from "../services/activityService";
+import { activityDisplayName, type Activity } from "../services/activityService";
 import {
   displayChoice,
   displayDateTime,
@@ -10,9 +10,12 @@ import { RecordLink } from "./RecordLink";
 import { activityStageLabel } from "./ActivityTimeline";
 export function DischargeState({
   activity,
+  activities = [],
   waitingForHomeMedications = false,
 }: {
   activity?: Activity;
+  /** All of the patient's steps, to name the step a forward step carries. */
+  activities?: Activity[];
   waitingForHomeMedications?: boolean;
 }) {
   return (
@@ -28,7 +31,7 @@ export function DischargeState({
           <div className="activity-head">
             <div>
               <div className="panel-label">Current Activity</div>
-              <div className="activity-title">{activity.crad2_subject}</div>
+              <div className="activity-title">{activityDisplayName(activity, activities)}</div>
               <div className="small">{activityStageLabel(activity)}</div>
             </div>
             <div className="activity-actions-wrap">

@@ -171,6 +171,53 @@ export function isForwardStuck(activity: Activity, now = Date.now()) {
   return Number.isFinite(forwardedAt) && now - forwardedAt > FORWARD_STEP_WAIT_MS;
 }
 
+/** The workflow names a forwarded team's step "Forward from X to Y ➡️". */
+const FORWARD_STEP_SUBJECT = /^\s*forward\s+from\s/i;
+
+export function isForwardStep(activity: Activity) {
+  return FORWARD_STEP_SUBJECT.test(String(activity.crad2_subject || ""));
+}
+
+/**
+ * For a "Forward from X to Y" step: the name of the step that was forwarded (its Previous
+ * Activity). A step forwarded more than once points at the earlier forward step, so follow the
+ * chain back to the original step. Undefined for other steps or when it cannot be worked out.
+ */
+export function forwardedStepName(activity: Activity, rows: Activity[] = []) {
+  if (!isForwardStep(activity)) return undefined;
+  const byId = new Map(
+    rows.map((row) => [String(row.crad2_dischargeactivityid).toLowerCase(), row]),
+  );
+  const seen = new Set<string>();
+  let step = activity;
+  while (isForwardStep(step)) {
+    const previousId = String(step._crad2_previousactivity_value || "").toLowerCase();
+    if (!previousId || seen.has(previousId)) return undefined;
+    seen.add(previousId);
+    const previous = byId.get(previousId);
+    if (!previous) {
+      // Not among the loaded steps: fall back to the lookup's own name.
+      const name = displayValue(step, "_crad2_previousactivity_value", null, "").trim();
+      return name && !FORWARD_STEP_SUBJECT.test(name) && name !== previousId
+        ? name
+        : undefined;
+    }
+    step = previous;
+  }
+  return String(step.crad2_subject || "").trim() || undefined;
+}
+
+/**
+ * Name shown for a step in the code app only (the record's subject is not changed): forward
+ * steps lead with the step being forwarded, e.g.
+ * "Room Cleaning 🧼 — Forward from AHJ-House Keeping to AHJ-Outpatient Pharmacy ➡️".
+ */
+export function activityDisplayName(activity: Activity, rows: Activity[] = []) {
+  const subject = String(activity.crad2_subject || "");
+  const forwarded = forwardedStepName(activity, rows);
+  return forwarded ? `${forwarded} — ${subject}` : subject;
+}
+
 /**
  * Previous Activity as recorded, or when the workflow left it empty (e.g. Home Medications
  * Preparation), the step created just before this one. Undefined for the first step.
